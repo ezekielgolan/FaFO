@@ -38,7 +38,8 @@ pip install -r web_requirements.txt
 python3 web_app.py   # http://localhost:3000
 ```
 
-Files are handled in the workspace directory (`WORKSPACE_DIR`, default `/data/workspace`).
+Files are handled in the workspace directory (`WORKSPACE_DIR`, default `/data/workspace` inside
+the container; when that path isn't writable the app uses `~/FaFO-workspace`).
 
 ### Projects
 

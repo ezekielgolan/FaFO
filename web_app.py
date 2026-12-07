@@ -16,7 +16,12 @@ from flask import Flask, request, jsonify, render_template
 app = Flask(__name__)
 
 WORKSPACE = Path(os.environ.get("WORKSPACE_DIR", "/data/workspace"))
-WORKSPACE.mkdir(parents=True, exist_ok=True)
+try:
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+except OSError:
+    # /data only exists in the container; locally keep the workspace in the home folder.
+    WORKSPACE = Path.home() / "FaFO-workspace"
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
 SCRIPT = Path(__file__).resolve().parent / "files and folders organizer.py"
 
 PROJECTS_DIR = WORKSPACE / "Projects"
