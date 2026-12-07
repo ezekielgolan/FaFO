@@ -29,6 +29,17 @@ If you only want moving and not AI renaming:
 python3 "/absolute/path/to/files and folders organizer.py" -r --organize-only
 ```
 
+## Web UI
+
+`web_app.py` is a small Flask wrapper around the organizer: upload files, load samples, set the CLI options, and watch the output in the browser.
+
+```bash
+pip install -r web_requirements.txt
+python3 web_app.py   # http://localhost:3000
+```
+
+Files are handled in the workspace directory (`WORKSPACE_DIR`, default `/data/workspace`).
+
 ## Notes
 
 - The organizer script uses the current working directory as the root it processes.
