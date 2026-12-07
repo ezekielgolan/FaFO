@@ -7,6 +7,10 @@ const fileCount = $("fileCount");
 const terminal = $("terminal");
 const runBtn = $("runBtn");
 const keyBadge = $("keyBadge");
+const categoryGrid = $("categoryGrid");
+const categorySummary = $("categorySummary");
+const categorizeBtn = $("categorizeBtn");
+const previewCategorizeBtn = $("previewCategorizeBtn");
 
 // --- Helpers ---
 function fmtSize(bytes) {
@@ -25,6 +29,14 @@ function fileIcon(name) {
     app: "📦", dmg: "📦", zip: "📦", exe: "📦", iso: "📦",
   };
   return map[ext] || "📎";
+}
+
+function esc(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 // --- API ---
@@ -62,6 +74,37 @@ async function refreshFiles() {
     .join("");
 }
 
+// --- Categories ---
+async function refreshCategories() {
+  const groups = await api("/api/categories");
+  const total = groups.reduce((sum, g) => sum + g.count, 0);
+  const shown = groups.filter((g) => g.count > 0).sort((a, b) => b.count - a.count);
+  categorySummary.textContent = total ? `${total} file${total === 1 ? "" : "s"}` : "";
+  if (!shown.length) {
+    categoryGrid.innerHTML = '<div class="empty-state">No files yet. Upload some or load samples.</div>';
+    return;
+  }
+  categoryGrid.innerHTML = shown
+    .map((g) => {
+      const files = g.files
+        .slice(0, 3)
+        .map((f) => `<li>${esc(f.name)}</li>`)
+        .join("");
+      const more = g.count > 3 ? `<li class="category-more">+${g.count - 3} more</li>` : "";
+      return `
+        <div class="category-tile">
+          <div class="category-head">
+            <span class="category-icon">${g.icon}</span>
+            <span class="category-label">${esc(g.label)}</span>
+            <span class="category-count">${g.count}</span>
+          </div>
+          <div class="category-folder">${esc(g.folder || "workspace root")}/</div>
+          <ul class="category-files">${files}${more}</ul>
+        </div>`;
+    })
+    .join("");
+}
+
 // --- Upload ---
 // Uploads [{ file, path }] pairs, where path is relative to the chosen folder.
 async function uploadEntries(entries) {
@@ -71,6 +114,7 @@ async function uploadEntries(entries) {
   fd.append("paths", JSON.stringify(entries.map((e) => e.path)));
   await api("/api/upload", "POST", fd);
   refreshFiles();
+  refreshCategories();
 }
 
 function uploadFiles(files) {
@@ -192,10 +236,12 @@ dropZone.addEventListener("drop", async (e) => {
 $("sampleBtn").addEventListener("click", async () => {
   await api("/api/sample", "POST");
   refreshFiles();
+  refreshCategories();
 });
 $("clearBtn").addEventListener("click", async () => {
   await api("/api/clear", "POST");
   refreshFiles();
+  refreshCategories();
 });
 
 // --- Output ---
@@ -235,7 +281,13 @@ function setRunStatus(state, text) {
 }
 
 // --- Run ---
-runBtn.addEventListener("click", async () => {
+function setBusy(busy) {
+  for (const btn of [runBtn, categorizeBtn, previewCategorizeBtn]) btn.disabled = busy;
+  runBtn.textContent = busy ? "⏳ Running…" : "▶ Run Organizer";
+  categorizeBtn.textContent = busy ? "⏳ Categorizing…" : "Categorize files";
+}
+
+async function runOrganizer(overrides = {}) {
   const opts = {
     dry_run: $("dryRun").checked,
     recursive: $("recursive").checked,
@@ -245,9 +297,9 @@ runBtn.addEventListener("click", async () => {
     prune_empty_dirs: $("pruneEmptyDirs").checked,
     trace: $("trace").checked,
     model: $("model").value,
+    ...overrides,
   };
-  runBtn.disabled = true;
-  runBtn.textContent = "⏳ Running…";
+  setBusy(true);
   terminal.innerHTML = '<div class="terminal-placeholder">Running organizer…</div>';
   const started = Date.now();
   const elapsed = () => ((Date.now() - started) / 1000).toFixed(1) + "s";
@@ -257,16 +309,20 @@ runBtn.addEventListener("click", async () => {
     const res = await api("/api/run", "POST", opts);
     setOutput(res.output);
     refreshFiles();
+    refreshCategories();
     setRunStatus("done", "Finished in " + elapsed());
   } catch (err) {
     setOutput("Error: " + err.message);
     setRunStatus("error", "Failed after " + elapsed());
   } finally {
     clearInterval(timer);
-    runBtn.disabled = false;
-    runBtn.textContent = "▶ Run Organizer";
+    setBusy(false);
   }
-});
+}
+
+runBtn.addEventListener("click", () => runOrganizer());
+categorizeBtn.addEventListener("click", () => runOrganizer({ organize: true, dry_run: false }));
+previewCategorizeBtn.addEventListener("click", () => runOrganizer({ organize: true, dry_run: true }));
 
 // --- Key status ---
 async function checkKey() {
@@ -283,3 +339,4 @@ async function checkKey() {
 // --- Init ---
 checkKey();
 refreshFiles();
+refreshCategories();

@@ -1229,8 +1229,11 @@ def main():
             organize_scanned += 1
             dest = route_destination(path)
             if dest:
-                emit_status(reporter, f"Moving {path.name} to {dest}")
-                move_to_destination(path, dest, skip_permission_errors=not args.no_skip_permission_errors)
+                if args.dry_run:
+                    print(f"DRY-RUN: {path.name} -> {dest}")
+                else:
+                    emit_status(reporter, f"Moving {path.name} to {dest}")
+                    move_to_destination(path, dest, skip_permission_errors=not args.no_skip_permission_errors)
                 moved += 1
             if (organize_scanned % 12) == 0:
                 print_phase_progress(

@@ -79,6 +79,45 @@ def list_files():
     return jsonify(files)
 
 
+CATEGORY_FOLDERS = [
+    ("document", "Documents", "Documents", "📄"),
+    ("screenshot", "Pictures/Screenshots", "Screenshots", "🖼️"),
+    ("photo", "Pictures/Photos", "Photos", "🌄"),
+    ("schematic", "Pictures/Schematics", "Schematics", "📐"),
+    ("cartoon", "Pictures/Cartoons", "Cartoons", "🎨"),
+    ("3d", "Documents/3D", "3D models", "🧊"),
+    ("media", "Movies", "Movies", "🎬"),
+    ("application", "Applications", "Applications", "📦"),
+]
+
+
+@app.route("/api/categories")
+def categories():
+    """Group the workspace by the organizer's destination folders."""
+    groups = {
+        key: {"key": key, "folder": folder, "label": label, "icon": icon, "count": 0, "files": []}
+        for key, folder, label, icon in CATEGORY_FOLDERS
+    }
+    groups["uncategorized"] = {
+        "key": "uncategorized",
+        "folder": "",
+        "label": "Not categorized",
+        "icon": "📎",
+        "count": 0,
+        "files": [],
+    }
+    by_folder = {folder: key for key, folder, _label, _icon in CATEGORY_FOLDERS}
+    for p in sorted(WORKSPACE.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(WORKSPACE)
+        group = groups[by_folder.get(rel.parent.as_posix(), "uncategorized")]
+        group["count"] += 1
+        if len(group["files"]) < 25:
+            group["files"].append({"name": p.name, "path": str(rel)})
+    return jsonify(list(groups.values()))
+
+
 @app.route("/api/upload", methods=["POST"])
 def upload():
     uploaded = request.files.getlist("files")
