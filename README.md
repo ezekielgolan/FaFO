@@ -41,6 +41,16 @@ python3 web_app.py   # http://localhost:3000
 Files are handled in the workspace directory (`WORKSPACE_DIR`, default `/data/workspace` inside
 the container; when that path isn't writable the app uses `~/FaFO-workspace`).
 
+### Double-click launcher (macOS)
+
+`FaFO Web.command` starts the server and opens http://localhost:3000. Put it on the Desktop with:
+
+```bash
+ln -sf "$PWD/FaFO Web.command" ~/Desktop/"FaFO Web.command"
+```
+
+The first launch creates `.venv` and installs the requirements; later launches start right away.
+
 ### Projects
 
 The Projects panel lists projects (seeded with Ezekiel's Base44 projects). Each project
