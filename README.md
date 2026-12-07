@@ -44,10 +44,11 @@ the container; when that path isn't writable the app uses `~/FaFO-workspace`).
 ### Double-click launcher (macOS)
 
 `FaFO.app` is a small macOS app bundle with the FaFO icon: double-click it from Finder, or drag it
-to the Dock and click it there. Quit from the Dock to stop the server; output goes to
-`~/FaFO-workspace/server.log`. It looks for the repo where the bundle lives, then `~/FaFO`.
+to the Dock and click it there. It starts `FaFO Web.command` in a Terminal window and exits at once
+(that hand-off is what keeps macOS from showing "the application is not responding"). It looks for
+the repo where the bundle lives, then `~/FaFO`. Ctrl-C in the Terminal window stops the server.
 
-`FaFO Web.command` does the same in a Terminal window (useful when you want to see the logs live):
+`FaFO Web.command` is that Terminal launcher; you can also run it directly:
 
 ```bash
 ln -sf "$PWD/FaFO Web.command" ~/fafo.command

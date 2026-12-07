@@ -1,31 +1,30 @@
 #!/bin/bash
-# FaFO web UI — macOS app bundle launcher.
-# Double-click from Finder, or keep it in the Dock. Quit from the Dock to stop the server.
-# Server output is appended to "$WORKSPACE_DIR/server.log".
+# FaFO — macOS app bundle launcher.
+#
+# Hands off to "FaFO Web.command" in Terminal (so the logs are visible and Ctrl-C stops the
+# server) and exits immediately. Exiting right away is what keeps macOS from reporting the
+# app as "not responding", which it does for bundles whose executable blocks.
 
 set -euo pipefail
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # .../FaFO.app/Contents/MacOS
 REPO="$(cd -P "$HERE/../../.." && pwd)"
-
 URL="http://localhost:3000"
 
 # The bundle normally lives inside the repo; fall back to the usual clone locations.
-if [ ! -f "$REPO/web_app.py" ]; then
+if [ ! -f "$REPO/FaFO Web.command" ]; then
   for candidate in "$HOME/FaFO" "$HOME/fafo" "$HOME/Documents/FaFO"; do
-    if [ -f "$candidate/web_app.py" ]; then
+    if [ -f "$candidate/FaFO Web.command" ]; then
       REPO="$candidate"
       break
     fi
   done
 fi
 
-if [ ! -f "$REPO/web_app.py" ]; then
+if [ ! -f "$REPO/FaFO Web.command" ]; then
   osascript -e 'display alert "FaFO" message "Could not find the FaFO folder. Move FaFO.app back into the repo folder, or clone the repo to ~/FaFO."' >/dev/null 2>&1 || true
   exit 1
 fi
-
-cd "$REPO"
 
 # Already running? Just bring up the browser.
 if curl -sf "$URL/" >/dev/null 2>&1; then
@@ -33,24 +32,4 @@ if curl -sf "$URL/" >/dev/null 2>&1; then
   exit 0
 fi
 
-# Optional local secrets, the same file the CLI launcher reads.
-ENV_FILE="files and folders organizer - .env"
-if [ -f "$ENV_FILE" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$ENV_FILE"
-  set +a
-fi
-
-export WORKSPACE_DIR="${WORKSPACE_DIR:-$HOME/FaFO-workspace}"
-mkdir -p "$WORKSPACE_DIR"
-
-if [ ! -x .venv/bin/python3 ]; then
-  osascript -e 'display notification "Installing Python packages — this takes a minute the first time." with title "FaFO"' >/dev/null 2>&1 || true
-  python3 -m venv .venv
-  .venv/bin/pip install --quiet --upgrade pip
-  .venv/bin/pip install --quiet -r web_requirements.txt
-fi
-
-( sleep 2; open "$URL" ) &
-exec .venv/bin/python3 web_app.py >>"$WORKSPACE_DIR/server.log" 2>&1
+open -a Terminal "$REPO/FaFO Web.command"
