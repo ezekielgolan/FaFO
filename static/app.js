@@ -16,6 +16,9 @@ const projectSummary = $("projectSummary");
 const projectName = $("projectName");
 const suggestRow = $("suggestRow");
 const uploadTarget = $("uploadTarget");
+const localPath = $("localPath");
+const useWorkspaceBtn = $("useWorkspaceBtn");
+const fileRoot = $("fileRoot");
 
 // --- Helpers ---
 function fmtSize(bytes) {
@@ -59,12 +62,28 @@ async function api(path, method = "GET", body = null) {
   return res.json();
 }
 
+// --- Folder target ---
+function pathQuery() {
+  const value = localPath.value.trim();
+  return value ? "?path=" + encodeURIComponent(value) : "";
+}
+
+function showPathError(container, error) {
+  container.innerHTML = `<div class="empty-state">${esc(error || "Could not read that folder.")}</div>`;
+}
+
 // --- File list ---
 async function refreshFiles() {
-  const files = await api("/api/files");
+  const files = await api("/api/files" + pathQuery());
+  fileRoot.textContent = localPath.value.trim();
+  if (!Array.isArray(files)) {
+    fileCount.textContent = "";
+    showPathError(fileList, files.error);
+    return;
+  }
   fileCount.textContent = `(${files.length})`;
   if (files.length === 0) {
-    fileList.innerHTML = '<div class="empty-state">No files in workspace. Upload some or load samples.</div>';
+    fileList.innerHTML = '<div class="empty-state">No files in this folder. Upload some or load samples.</div>';
     return;
   }
   fileList.innerHTML = files
@@ -81,7 +100,12 @@ async function refreshFiles() {
 
 // --- Categories ---
 async function refreshCategories() {
-  const groups = await api("/api/categories");
+  const groups = await api("/api/categories" + pathQuery());
+  if (!Array.isArray(groups)) {
+    categorySummary.textContent = "";
+    showPathError(categoryGrid, groups.error);
+    return;
+  }
   const total = groups.reduce((sum, g) => sum + g.count, 0);
   const shown = groups.filter((g) => g.count > 0).sort((a, b) => b.count - a.count);
   categorySummary.textContent = total ? `${total} file${total === 1 ? "" : "s"}` : "";
@@ -402,6 +426,7 @@ function setBusy(busy) {
 
 async function runOrganizer(overrides = {}) {
   const opts = {
+    path: localPath.value.trim(),
     dry_run: $("dryRun").checked,
     recursive: $("recursive").checked,
     organize_only: $("organizeOnly").checked,
@@ -450,8 +475,30 @@ async function checkKey() {
   }
 }
 
+// --- Local folder ---
+let workspacePath = "";
+
+localPath.addEventListener("change", () => {
+  refreshFiles();
+  refreshCategories();
+});
+useWorkspaceBtn.addEventListener("click", () => {
+  localPath.value = workspacePath;
+  refreshFiles();
+  refreshCategories();
+});
+
+async function loadPaths() {
+  const data = await api("/api/paths");
+  workspacePath = data.workspace || "";
+  localPath.value = data.default_path || "";
+}
+
 // --- Init ---
-checkKey();
-refreshFiles();
-refreshCategories();
-refreshProjects();
+(async () => {
+  await loadPaths();
+  checkKey();
+  refreshFiles();
+  refreshCategories();
+  refreshProjects();
+})();

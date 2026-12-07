@@ -306,6 +306,62 @@ body {
   font-weight: 600;
 }
 
+/* Local folder target */
+.local-path {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: .7rem .8rem;
+  margin-bottom: .85rem;
+}
+.local-path-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.local-path-title { font-weight: 600; font-size: .9rem; }
+.local-path-badge {
+  font-size: .7rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-light);
+  border-radius: 999px;
+  padding: .05rem .45rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+.local-path-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .5rem;
+}
+.local-path-row input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: .45rem .6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .82rem;
+  background: #fff;
+  color: var(--text);
+}
+.local-path-hint {
+  color: var(--text-muted);
+  font-size: .78rem;
+  margin-top: .45rem;
+}
+.file-root {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
 /* Upload target */
 .upload-target {
   display: flex;

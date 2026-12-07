@@ -22,6 +22,17 @@
     <!-- Upload & actions -->
     <section class="card">
       <div class="card-title">Workspace</div>
+      <div class="local-path">
+        <div class="local-path-head">
+          <span class="local-path-title">Organize folder</span>
+          <span class="local-path-badge">default</span>
+        </div>
+        <div class="local-path-row">
+          <input type="text" id="localPath" placeholder="/Users/you/Downloads" spellcheck="false" autocomplete="off">
+          <button class="btn btn-secondary btn-small" id="useWorkspaceBtn">Use upload workspace</button>
+        </div>
+        <p class="local-path-hint">Runs directly in this folder — no upload needed. With <b>Organize</b> on, files move into your Documents, Pictures and Movies folders.</p>
+      </div>
       <div class="upload-zone" id="dropZone">
         <div class="upload-icon">📁</div>
         <p>Drag &amp; drop files or a folder here, or <span class="upload-link" id="browseFiles">browse files</span> · <span class="upload-link" id="browseFolder">choose a folder</span></p>
@@ -56,7 +67,7 @@
 
     <!-- File list -->
     <section class="card">
-      <div class="card-title">Files <span class="file-count" id="fileCount">(0)</span></div>
+      <div class="card-title">Files <span class="file-count" id="fileCount">(0)</span> <span class="file-count file-root" id="fileRoot"></span></div>
       <div class="file-list" id="fileList">
         <div class="empty-state">No files in workspace. Upload some or load samples.</div>
       </div>

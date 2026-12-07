@@ -142,16 +142,45 @@ def _remove_project_links(name: str) -> None:
             link.unlink()
 
 
-def _iter_workspace_files():
-    """Files outside the projects tree (project files are listed per project)."""
-    skip = {".fafo", "Projects"}
-    for dirpath, dirnames, filenames in os.walk(WORKSPACE, followlinks=False):
+WORKSPACE_SKIP = {".fafo", "Projects"}
+
+
+def _iter_files(root: Path, skip=()):
+    """Files under root; the workspace skips its metadata and project trees."""
+    skip = set(skip)
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = [d for d in dirnames if d not in skip]
         for filename in filenames:
             path = Path(dirpath) / filename
             if path.is_symlink() or not path.is_file():
                 continue
             yield path
+
+
+def _default_local_path() -> Path:
+    """The folder the UI starts on: the real Downloads folder when the app runs locally."""
+    home = Path.home()
+    for candidate in (home / "Downloads", home / "Desktop"):
+        if candidate.is_dir():
+            return candidate
+    return WORKSPACE
+
+
+def _resolve_local(raw) -> tuple[Optional[Path], Optional[str]]:
+    """Turn a user-typed folder path into a directory, or an error message."""
+    text = str(raw or "").strip()
+    if not text:
+        return None, "Enter a folder path."
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        return None, "Enter an absolute folder path, like ~/Downloads."
+    try:
+        path = path.resolve()
+    except OSError:
+        return None, f"Cannot open folder: {text}"
+    if not path.is_dir():
+        return None, f"Folder not found: {text}"
+    return path, None
 
 
 def _project_summary(project: dict) -> dict:
@@ -257,9 +286,15 @@ def index():
 
 @app.route("/api/files")
 def list_files():
+    root = WORKSPACE
+    raw = request.args.get("path")
+    if raw:
+        root, error = _resolve_local(raw)
+        if error:
+            return jsonify({"error": error}), 400
     files = []
-    for p in sorted(_iter_workspace_files()):
-        rel = p.relative_to(WORKSPACE)
+    for p in sorted(_iter_files(root, WORKSPACE_SKIP if root == WORKSPACE else ())):
+        rel = p.relative_to(root)
         files.append(
             {
                 "name": p.name,
@@ -268,6 +303,18 @@ def list_files():
             }
         )
     return jsonify(files)
+
+
+@app.route("/api/paths")
+def paths():
+    """Where the organizer can run: the default local folder and the upload workspace."""
+    return jsonify(
+        {
+            "default_path": str(_default_local_path()),
+            "workspace": str(WORKSPACE),
+            "home": str(Path.home()),
+        }
+    )
 
 
 CATEGORY_FOLDERS = [
@@ -297,7 +344,13 @@ def _category_key(parent: str) -> Optional[str]:
 
 @app.route("/api/categories")
 def categories():
-    """Group the workspace by the organizer's destination folders."""
+    """Group a folder (workspace by default) by the organizer's destination folders."""
+    root = WORKSPACE
+    raw = request.args.get("path")
+    if raw:
+        root, error = _resolve_local(raw)
+        if error:
+            return jsonify({"error": error}), 400
     groups = {
         key: {"key": key, "folder": folder, "label": label, "icon": icon, "count": 0, "files": []}
         for key, folder, label, icon in CATEGORY_FOLDERS
@@ -310,8 +363,8 @@ def categories():
         "count": 0,
         "files": [],
     }
-    for p in sorted(_iter_workspace_files()):
-        rel = p.relative_to(WORKSPACE)
+    for p in sorted(_iter_files(root, WORKSPACE_SKIP if root == WORKSPACE else ())):
+        rel = p.relative_to(root)
         group = groups[_category_key(rel.parent.as_posix()) or "uncategorized"]
         group["count"] += 1
         if len(group["files"]) < 25:
@@ -319,7 +372,7 @@ def categories():
 
     # Project files also appear here, through the folder links, so the same file
     # is findable from its project and from its category.
-    for project in _load_registry():
+    for project in _load_registry() if root == WORKSPACE else []:
         name = project["name"]
         root = _project_path(name)
         if not root.is_dir():
@@ -429,14 +482,22 @@ def run():
 
     root = WORKSPACE
     project = opts.get("project")
+    local = opts.get("path")
     if project:
         name = _registered_name(project)
         if not name:
             return jsonify({"output": f"Unknown project: {project}", "exit_code": 2}), 400
         root = _ensure_project_structure(name)
+    elif local:
+        root, error = _resolve_local(local)
+        if error:
+            return jsonify({"output": error, "exit_code": 2}), 400
 
     env = os.environ.copy()
-    env["HOME"] = str(root)
+    # Workspace runs keep destinations inside the workspace; a real local folder
+    # uses the machine's own home, so files land in its Documents/Pictures/Movies.
+    if root == WORKSPACE or WORKSPACE in root.parents:
+        env["HOME"] = str(root)
 
     try:
         proc = subprocess.run(
