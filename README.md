@@ -43,10 +43,14 @@ the container; when that path isn't writable the app uses `~/FaFO-workspace`).
 
 ### Double-click launcher (macOS)
 
-`FaFO Web.command` starts the server and opens http://localhost:3000. Put it on the Desktop with:
+`FaFO.app` is a small macOS app bundle with the FaFO icon: double-click it from Finder, or drag it
+to the Dock and click it there. Quit from the Dock to stop the server; output goes to
+`~/FaFO-workspace/server.log`. It looks for the repo where the bundle lives, then `~/FaFO`.
+
+`FaFO Web.command` does the same in a Terminal window (useful when you want to see the logs live):
 
 ```bash
-ln -sf "$PWD/FaFO Web.command" ~/Desktop/"FaFO Web.command"
+ln -sf "$PWD/FaFO Web.command" ~/fafo.command
 ```
 
 The first launch creates `.venv` and installs the requirements; later launches start right away.
