@@ -28,10 +28,30 @@
         <input type="file" id="fileInput" multiple class="picker-input">
         <input type="file" id="folderInput" webkitdirectory directory multiple class="picker-input">
       </div>
+      <div class="upload-target">
+        <label for="uploadTarget">Add files to</label>
+        <select id="uploadTarget">
+          <option value="">Workspace root</option>
+        </select>
+      </div>
       <div class="action-row">
         <button class="btn btn-secondary" id="sampleBtn">Load Sample Files</button>
         <button class="btn btn-danger" id="clearBtn">Clear Workspace</button>
       </div>
+    </section>
+
+    <!-- Projects -->
+    <section class="card">
+      <div class="card-title">Projects <span class="file-count" id="projectSummary"></span></div>
+      <p class="card-hint">Each project keeps its own Documents, Pictures and Movies folders. Those folders are linked from the main category folders, so a file can be found either way.</p>
+      <div class="project-grid" id="projectGrid">
+        <div class="empty-state">No projects yet.</div>
+      </div>
+      <div class="project-add">
+        <input type="text" id="projectName" placeholder="New project name" maxlength="80">
+        <button class="btn btn-secondary btn-small" id="addProjectBtn">Add project</button>
+      </div>
+      <div class="suggest-row" id="suggestRow"></div>
     </section>
 
     <!-- File list -->

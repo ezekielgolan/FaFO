@@ -19,6 +19,198 @@ WORKSPACE = Path(os.environ.get("WORKSPACE_DIR", "/data/workspace"))
 WORKSPACE.mkdir(parents=True, exist_ok=True)
 SCRIPT = Path(__file__).resolve().parent / "files and folders organizer.py"
 
+PROJECTS_DIR = WORKSPACE / "Projects"
+META_DIR = WORKSPACE / ".fafo"
+PROJECTS_FILE = META_DIR / "projects.json"
+
+# Folder tree every project gets, matching the organizer's destinations.
+PROJECT_CATEGORY_DIRS = [
+    "Documents",
+    "Documents/3D",
+    "Pictures/Photos",
+    "Pictures/Screenshots",
+    "Pictures/Schematics",
+    "Pictures/Cartoons",
+    "Movies",
+    "Applications",
+    "Music",
+]
+PROJECT_TOP_DIRS = ["Documents", "Pictures", "Movies", "Applications", "Music"]
+
+# Starter projects: Ezekiel's Base44 projects, plus suggestions for the panel.
+SEED_PROJECTS = [
+    ("FaFO", "This app: file & folder organizer"),
+    ("apple-say-player-forAI", "Read-aloud player for macOS"),
+    ("LSZ-Solid", "3D / OpenSCAD / Google Earth"),
+    ("Doctor Gavrielov", "Wix site"),
+]
+SUGGESTED_PROJECTS = [
+    "EGIPH",
+    "LandShifterZ",
+    "Base44 Website",
+    "Geospatial Mapping",
+    "Portfolio",
+]
+
+
+# ---------------------------------------------------------------------------
+# Projects
+# ---------------------------------------------------------------------------
+
+def _safe_project_name(raw) -> Optional[str]:
+    name = str(raw or "").strip().replace("/", "-").replace("\\", "-").strip(". ")
+    if not name or name in {".", ".."}:
+        return None
+    return name[:80]
+
+
+def _save_registry(projects: list[dict]) -> None:
+    META_DIR.mkdir(parents=True, exist_ok=True)
+    PROJECTS_FILE.write_text(json.dumps(projects, indent=2))
+
+
+def _load_registry() -> list[dict]:
+    if PROJECTS_FILE.exists():
+        try:
+            data = json.loads(PROJECTS_FILE.read_text())
+        except (OSError, ValueError):
+            data = []
+        if isinstance(data, list):
+            return [p for p in data if isinstance(p, dict) and p.get("name")]
+        return []
+    projects = [{"name": name, "note": note} for name, note in SEED_PROJECTS]
+    _save_registry(projects)
+    for project in projects:
+        _ensure_project_structure(project["name"])
+        _sync_project_links(project["name"])
+    return projects
+
+
+def _registered_name(raw) -> Optional[str]:
+    name = _safe_project_name(raw)
+    if not name:
+        return None
+    for project in _load_registry():
+        if project["name"] == name:
+            return project["name"]
+    return None
+
+
+def _project_path(name: str) -> Path:
+    return PROJECTS_DIR / name
+
+
+def _ensure_project_structure(name: str) -> Path:
+    root = _project_path(name)
+    for folder in PROJECT_CATEGORY_DIRS:
+        (root / folder).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _sync_project_links(name: str) -> list[str]:
+    """Point each workspace category folder at the matching project folder."""
+    root = _project_path(name)
+    links = []
+    for top in PROJECT_TOP_DIRS:
+        source = root / top
+        if not source.is_dir():
+            continue
+        parent = WORKSPACE / top
+        parent.mkdir(parents=True, exist_ok=True)
+        link = parent / name
+        target = os.path.relpath(source, parent)
+        if link.is_symlink():
+            if os.readlink(link) != target:
+                link.unlink()
+                os.symlink(target, link)
+        elif link.exists():
+            # A real file or folder already owns this name; leave it alone.
+            continue
+        else:
+            try:
+                os.symlink(target, link)
+            except OSError:
+                continue
+        links.append(f"{top}/{name}")
+    return links
+
+
+def _remove_project_links(name: str) -> None:
+    for top in PROJECT_TOP_DIRS:
+        link = WORKSPACE / top / name
+        if link.is_symlink() and os.readlink(link).startswith(".."):
+            link.unlink()
+
+
+def _iter_workspace_files():
+    """Files outside the projects tree (project files are listed per project)."""
+    skip = {".fafo", "Projects"}
+    for dirpath, dirnames, filenames in os.walk(WORKSPACE, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        for filename in filenames:
+            path = Path(dirpath) / filename
+            if path.is_symlink() or not path.is_file():
+                continue
+            yield path
+
+
+def _project_summary(project: dict) -> dict:
+    name = project["name"]
+    root = _project_path(name)
+    counts = {key: 0 for key, _folder, _label, _icon in CATEGORY_FOLDERS}
+    total = other = 0
+    files = []
+    if root.is_dir():
+        for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+            for filename in filenames:
+                path = Path(dirpath) / filename
+                if path.is_symlink() or not path.is_file():
+                    continue
+                total += 1
+                rel = path.relative_to(root)
+                key = _category_key(rel.parent.as_posix())
+                if key:
+                    counts[key] += 1
+                else:
+                    other += 1
+                if len(files) < 6:
+                    files.append({"name": path.name, "path": str(rel)})
+    return {
+        "name": name,
+        "note": project.get("note", ""),
+        "path": f"Projects/{name}",
+        "total": total,
+        "other": other,
+        "files": files,
+        "categories": [
+            {
+                "key": key,
+                "label": label,
+                "icon": icon,
+                "folder": f"{folder}/{name}",
+                "count": counts[key],
+            }
+            for key, folder, label, icon in CATEGORY_FOLDERS
+            if counts[key]
+        ],
+        "links": [f"{top}/{name}" for top in PROJECT_TOP_DIRS if (WORKSPACE / top / name).is_symlink()],
+    }
+
+
+def _projects_payload() -> dict:
+    registry = _load_registry()
+    projects = []
+    for project in registry:
+        _ensure_project_structure(project["name"])
+        _sync_project_links(project["name"])
+        projects.append(_project_summary(project))
+    names = {p["name"] for p in registry}
+    return {
+        "projects": projects,
+        "suggested": [name for name in SUGGESTED_PROJECTS if name not in names],
+        "root": "Projects",
+    }
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -66,16 +258,15 @@ def index():
 @app.route("/api/files")
 def list_files():
     files = []
-    for p in sorted(WORKSPACE.rglob("*")):
-        if p.is_file():
-            rel = p.relative_to(WORKSPACE)
-            files.append(
-                {
-                    "name": p.name,
-                    "path": str(rel),
-                    "size": p.stat().st_size,
-                }
-            )
+    for p in sorted(_iter_workspace_files()):
+        rel = p.relative_to(WORKSPACE)
+        files.append(
+            {
+                "name": p.name,
+                "path": str(rel),
+                "size": p.stat().st_size,
+            }
+        )
     return jsonify(files)
 
 
@@ -89,6 +280,19 @@ CATEGORY_FOLDERS = [
     ("media", "Movies", "Movies", "🎬"),
     ("application", "Applications", "Applications", "📦"),
 ]
+
+FOLDER_TO_CATEGORY = {folder: key for key, folder, _label, _icon in CATEGORY_FOLDERS}
+
+
+def _category_key(parent: str) -> Optional[str]:
+    """Map a file's parent folder to the most specific organizer category."""
+    if parent in FOLDER_TO_CATEGORY:
+        return FOLDER_TO_CATEGORY[parent]
+    best = None
+    for folder, key in FOLDER_TO_CATEGORY.items():
+        if parent.startswith(folder + "/") and (best is None or len(folder) > len(best[0])):
+            best = (folder, key)
+    return best[1] if best else None
 
 
 @app.route("/api/categories")
@@ -106,16 +310,71 @@ def categories():
         "count": 0,
         "files": [],
     }
-    by_folder = {folder: key for key, folder, _label, _icon in CATEGORY_FOLDERS}
-    for p in sorted(WORKSPACE.rglob("*")):
-        if not p.is_file():
-            continue
+    for p in sorted(_iter_workspace_files()):
         rel = p.relative_to(WORKSPACE)
-        group = groups[by_folder.get(rel.parent.as_posix(), "uncategorized")]
+        group = groups[_category_key(rel.parent.as_posix()) or "uncategorized"]
         group["count"] += 1
         if len(group["files"]) < 25:
             group["files"].append({"name": p.name, "path": str(rel)})
+
+    # Project files also appear here, through the folder links, so the same file
+    # is findable from its project and from its category.
+    for project in _load_registry():
+        name = project["name"]
+        root = _project_path(name)
+        if not root.is_dir():
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+            for filename in filenames:
+                path = Path(dirpath) / filename
+                if path.is_symlink() or not path.is_file():
+                    continue
+                rel = path.relative_to(root)
+                key = _category_key(rel.parent.as_posix())
+                if not key:
+                    continue
+                group = groups[key]
+                group["count"] += 1
+                if len(group["files"]) < 25:
+                    group["files"].append(
+                        {
+                            "name": path.name,
+                            "path": f"{rel.parts[0]}/{name}/" + "/".join(rel.parts[1:]),
+                            "project": name,
+                        }
+                    )
     return jsonify(list(groups.values()))
+
+
+@app.route("/api/projects", methods=["GET"])
+def projects():
+    return jsonify(_projects_payload())
+
+
+@app.route("/api/projects", methods=["POST"])
+def add_project():
+    data = request.json or {}
+    name = _safe_project_name(data.get("name"))
+    if not name:
+        return jsonify({"error": "Enter a project name."}), 400
+    registry = _load_registry()
+    if not any(p["name"] == name for p in registry):
+        registry.append({"name": name, "note": str(data.get("note") or "").strip()})
+        _save_registry(registry)
+    _ensure_project_structure(name)
+    _sync_project_links(name)
+    return jsonify(_projects_payload())
+
+
+@app.route("/api/projects", methods=["DELETE"])
+def delete_project():
+    data = request.json or {}
+    name = _registered_name(data.get("name"))
+    if not name:
+        return jsonify({"error": "Unknown project."}), 404
+    _save_registry([p for p in _load_registry() if p["name"] != name])
+    _remove_project_links(name)
+    return jsonify(_projects_payload())
 
 
 @app.route("/api/upload", methods=["POST"])
@@ -123,12 +382,20 @@ def upload():
     uploaded = request.files.getlist("files")
     raw_paths = request.form.get("paths")
     rel_paths = json.loads(raw_paths) if raw_paths else []
+    prefix = ""
+    project = request.form.get("project")
+    if project:
+        name = _registered_name(project)
+        if not name:
+            return jsonify({"uploaded": 0, "error": "Unknown project."}), 400
+        _ensure_project_structure(name)
+        prefix = f"Projects/{name}/"
     count = 0
     for idx, f in enumerate(uploaded):
         if not f.filename:
             continue
         rel = rel_paths[idx] if idx < len(rel_paths) else f.filename
-        dest = _dest_from_relative(rel)
+        dest = _dest_from_relative(prefix + rel)
         if dest is None:
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -160,13 +427,21 @@ def run():
     model = opts.get("model", "gpt-4.1-mini")
     args.extend(["--model", model])
 
+    root = WORKSPACE
+    project = opts.get("project")
+    if project:
+        name = _registered_name(project)
+        if not name:
+            return jsonify({"output": f"Unknown project: {project}", "exit_code": 2}), 400
+        root = _ensure_project_structure(name)
+
     env = os.environ.copy()
-    env["HOME"] = str(WORKSPACE)
+    env["HOME"] = str(root)
 
     try:
         proc = subprocess.run(
             args,
-            cwd=str(WORKSPACE),
+            cwd=str(root),
             env=env,
             capture_output=True,
             text=True,
@@ -205,12 +480,12 @@ def sample():
 def clear():
     count = 0
     for p in WORKSPACE.rglob("*"):
-        if p.is_file():
+        if p.is_file() and ".fafo" not in p.relative_to(WORKSPACE).parts:
             p.unlink()
             count += 1
-    # Remove empty dirs (bottom-up)
+    # Remove empty dirs (bottom-up), keeping the projects registry.
     for d in sorted(
-        (p for p in WORKSPACE.rglob("*") if p.is_dir()),
+        (p for p in WORKSPACE.rglob("*") if p.is_dir() and ".fafo" not in p.relative_to(WORKSPACE).parts),
         key=lambda p: len(p.parts),
         reverse=True,
     ):
@@ -219,6 +494,10 @@ def clear():
                 d.rmdir()
         except OSError:
             pass
+    # Restore each project's category folders and their links.
+    for project in _load_registry():
+        _ensure_project_structure(project["name"])
+        _sync_project_links(project["name"])
     return jsonify({"cleared": count})
 
 

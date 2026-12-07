@@ -40,6 +40,17 @@ python3 web_app.py   # http://localhost:3000
 
 Files are handled in the workspace directory (`WORKSPACE_DIR`, default `/data/workspace`).
 
+### Projects
+
+The Projects panel lists projects (seeded with Ezekiel's Base44 projects). Each project
+gets its own category tree under `Projects/<name>/` (`Documents`, `Pictures/Photos`,
+`Movies`, …). The workspace-level `Documents/`, `Pictures/`, `Movies/`, `Applications/`
+and `Music/` folders hold one symlink per project pointing at the matching project
+folder, so the same file can be opened from its project or from its category.
+
+Uploads can target a project with the "Add files to" selector, and each project tile can
+categorize its own files.
+
 ## Notes
 
 - The organizer script uses the current working directory as the root it processes.

@@ -806,7 +806,16 @@ def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool
 
 def prune_empty_directories(root: Path, skip_permission_errors: bool) -> None:
     # Walk bottom-up to safely remove empty folders.
-    dirs = [p for p in root.rglob("*") if p.is_dir()]
+    # Project index folders (Projects/ and .fafo/) are left alone, and symlinks are
+    # never removed because rmdir() on a link to a directory fails.
+    skip_names = {"projects", ".fafo"}
+    dirs = [
+        p
+        for p in root.rglob("*")
+        if p.is_dir()
+        and not p.is_symlink()
+        and not any(part.lower() in skip_names for part in p.relative_to(root).parts)
+    ]
     for d in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
         try:
             if not any(d.iterdir()):
@@ -912,7 +921,9 @@ def build_new_name(stem: str, category: str, description: str) -> str:
 
 def iter_supported_paths(root: Path, recursive: bool, include_application_dirs: bool = False):
     if recursive:
-        skip_dir_names = {".git", ".venv", "node_modules"}
+        # Projects/ holds per-project category trees; .fafo/ holds app metadata.
+        # Both are indexes, so a workspace-wide run must not reorganize them.
+        skip_dir_names = {".git", ".venv", "node_modules", "projects", ".fafo"}
         skip_suffixes = {".app", ".bundle", ".framework", ".pkg"}
         for dirpath, dirnames, filenames in os.walk(root, topdown=True, onerror=lambda _: None):
             # Prune directories we don't want to descend into

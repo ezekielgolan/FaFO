@@ -11,6 +11,11 @@ const categoryGrid = $("categoryGrid");
 const categorySummary = $("categorySummary");
 const categorizeBtn = $("categorizeBtn");
 const previewCategorizeBtn = $("previewCategorizeBtn");
+const projectGrid = $("projectGrid");
+const projectSummary = $("projectSummary");
+const projectName = $("projectName");
+const suggestRow = $("suggestRow");
+const uploadTarget = $("uploadTarget");
 
 // --- Helpers ---
 function fmtSize(bytes) {
@@ -88,7 +93,10 @@ async function refreshCategories() {
     .map((g) => {
       const files = g.files
         .slice(0, 3)
-        .map((f) => `<li>${esc(f.name)}</li>`)
+        .map(
+          (f) =>
+            `<li>${esc(f.name)}${f.project ? ` <span class="file-project">${esc(f.project)}</span>` : ""}</li>`
+        )
         .join("");
       const more = g.count > 3 ? `<li class="category-more">+${g.count - 3} more</li>` : "";
       return `
@@ -105,6 +113,104 @@ async function refreshCategories() {
     .join("");
 }
 
+// --- Projects ---
+let projectList = [];
+
+function projectTile(p) {
+  const cats = p.categories.length
+    ? p.categories
+        .map((c) => `<span class="cat-chip">${c.icon} ${esc(c.label)} <b>${c.count}</b></span>`)
+        .join("")
+    : '<span class="cat-chip muted">No files yet</span>';
+  const links = p.links.length
+    ? `<div class="project-links">Also found at ${p.links.map((l) => `<code>${esc(l)}</code>`).join(" · ")}</div>`
+    : "";
+  return `
+    <div class="project-tile">
+      <div class="project-head">
+        <span class="project-icon">📦</span>
+        <span class="project-name" title="${esc(p.path)}">${esc(p.name)}</span>
+        <span class="project-count">${p.total}</span>
+        <button class="project-remove" data-remove="${esc(p.name)}" title="Remove project (files stay on disk)">×</button>
+      </div>
+      ${p.note ? `<div class="project-note">${esc(p.note)}</div>` : ""}
+      <div class="project-cats">${cats}</div>
+      ${links}
+      <div class="project-actions">
+        <button class="btn btn-small btn-primary" data-categorize="${esc(p.name)}">Categorize</button>
+        <button class="btn btn-small btn-secondary" data-upload="${esc(p.name)}">Add files</button>
+      </div>
+    </div>`;
+}
+
+function syncUploadTarget() {
+  const current = uploadTarget.value;
+  uploadTarget.innerHTML =
+    '<option value="">Workspace root</option>' +
+    projectList.map((p) => `<option value="${esc(p.name)}">📦 ${esc(p.name)}</option>`).join("");
+  if (projectList.some((p) => p.name === current)) uploadTarget.value = current;
+}
+
+function renderSuggestions(suggested) {
+  suggestRow.innerHTML = suggested.length
+    ? '<span class="suggest-label">Suggestions:</span>' +
+      suggested
+        .map((n) => `<button class="suggest-chip" data-suggest="${esc(n)}">+ ${esc(n)}</button>`)
+        .join("")
+    : "";
+}
+
+async function refreshProjects() {
+  const data = await api("/api/projects");
+  projectList = data.projects || [];
+  const totalFiles = projectList.reduce((sum, p) => sum + p.total, 0);
+  projectSummary.textContent = projectList.length
+    ? `${projectList.length} project${projectList.length === 1 ? "" : "s"} · ${totalFiles} file${totalFiles === 1 ? "" : "s"}`
+    : "";
+  projectGrid.innerHTML = projectList.length
+    ? projectList.map(projectTile).join("")
+    : '<div class="empty-state">No projects yet.</div>';
+  syncUploadTarget();
+  renderSuggestions(data.suggested || []);
+}
+
+async function addProject(name) {
+  const trimmed = (name || "").trim();
+  if (!trimmed) return;
+  await api("/api/projects", "POST", { name: trimmed });
+  projectName.value = "";
+  refreshProjects();
+}
+
+$("addProjectBtn").addEventListener("click", () => addProject(projectName.value));
+projectName.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") addProject(projectName.value);
+});
+
+suggestRow.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-suggest]");
+  if (chip) addProject(chip.dataset.suggest);
+});
+
+projectGrid.addEventListener("click", async (e) => {
+  const categorize = e.target.closest("[data-categorize]");
+  if (categorize) {
+    return runOrganizer({ project: categorize.dataset.categorize, organize: true, dry_run: false });
+  }
+  const add = e.target.closest("[data-upload]");
+  if (add) {
+    uploadTarget.value = add.dataset.upload;
+    fileInput.click();
+    return;
+  }
+  const remove = e.target.closest("[data-remove]");
+  if (remove) {
+    if (!confirm(`Remove project "${remove.dataset.remove}"? Files stay on disk.`)) return;
+    await api("/api/projects", "DELETE", { name: remove.dataset.remove });
+    refreshProjects();
+  }
+});
+
 // --- Upload ---
 // Uploads [{ file, path }] pairs, where path is relative to the chosen folder.
 async function uploadEntries(entries) {
@@ -112,9 +218,11 @@ async function uploadEntries(entries) {
   const fd = new FormData();
   for (const e of entries) fd.append("files", e.file);
   fd.append("paths", JSON.stringify(entries.map((e) => e.path)));
+  fd.append("project", uploadTarget.value);
   await api("/api/upload", "POST", fd);
   refreshFiles();
   refreshCategories();
+  refreshProjects();
 }
 
 function uploadFiles(files) {
@@ -237,11 +345,13 @@ $("sampleBtn").addEventListener("click", async () => {
   await api("/api/sample", "POST");
   refreshFiles();
   refreshCategories();
+  refreshProjects();
 });
 $("clearBtn").addEventListener("click", async () => {
   await api("/api/clear", "POST");
   refreshFiles();
   refreshCategories();
+  refreshProjects();
 });
 
 // --- Output ---
@@ -283,6 +393,9 @@ function setRunStatus(state, text) {
 // --- Run ---
 function setBusy(busy) {
   for (const btn of [runBtn, categorizeBtn, previewCategorizeBtn]) btn.disabled = busy;
+  for (const btn of document.querySelectorAll(".project-actions button, .project-remove")) {
+    btn.disabled = busy;
+  }
   runBtn.textContent = busy ? "⏳ Running…" : "▶ Run Organizer";
   categorizeBtn.textContent = busy ? "⏳ Categorizing…" : "Categorize files";
 }
@@ -310,6 +423,7 @@ async function runOrganizer(overrides = {}) {
     setOutput(res.output);
     refreshFiles();
     refreshCategories();
+    refreshProjects();
     setRunStatus("done", "Finished in " + elapsed());
   } catch (err) {
     setOutput("Error: " + err.message);
@@ -340,3 +454,4 @@ async function checkKey() {
 checkKey();
 refreshFiles();
 refreshCategories();
+refreshProjects();
