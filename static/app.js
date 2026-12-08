@@ -411,18 +411,36 @@ $("clearOutput").addEventListener("click", () => {
 const runStatuses = document.querySelectorAll(".run-status");
 const runStatusTexts = document.querySelectorAll(".run-status-text");
 const progressBars = document.querySelectorAll(".progress");
+const progressCounts = document.querySelectorAll(".progress-count");
 let progressReset;
 
-// The organizer reports only when it finishes, so the bar shows that work is
-// under way, then fills on completion (green) or failure (red) and hides again.
+// The bar fills with the files the organizer has handled so far; until the
+// first count arrives it sweeps to show that work is under way, then fills on
+// completion (green) or failure (red) and hides again.
 function setProgress(state) {
   clearTimeout(progressReset);
   for (const el of progressBars) el.dataset.state = state;
+  if (state !== "running") {
+    for (const el of progressBars) el.dataset.determinate = "false";
+    for (const el of progressCounts) el.textContent = "";
+  }
   if (state === "done" || state === "error") {
     progressReset = setTimeout(() => {
       for (const el of progressBars) el.dataset.state = "idle";
     }, 1600);
   }
+}
+
+function applyRunProgress(progress) {
+  const done = progress.done || 0;
+  const total = progress.total || 0;
+  const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
+  for (const el of progressBars) {
+    el.dataset.determinate = total > 0 ? "true" : "false";
+    el.style.setProperty("--progress", pct + "%");
+  }
+  const label = total > 0 ? `${done} / ${total} files` : "Preparing…";
+  for (const el of progressCounts) el.textContent = label;
 }
 
 function setRunStatus(state, text) {
@@ -493,6 +511,14 @@ async function runOrganizer(overrides = {}) {
   const elapsed = () => ((Date.now() - started) / 1000).toFixed(1) + "s";
   setRunStatus("running", "Running… " + elapsed());
   const timer = setInterval(() => setRunStatus("running", "Running… " + elapsed()), 1000);
+  const poller = setInterval(async () => {
+    try {
+      const progress = await api("/api/run/progress");
+      if (progress.active) applyRunProgress(progress);
+    } catch (err) {
+      /* the run itself reports any real failure */
+    }
+  }, 400);
   try {
     const res = await api("/api/run", "POST", opts);
     setOutput(res.output);
@@ -506,6 +532,7 @@ async function runOrganizer(overrides = {}) {
     setRunStatus("error", "Failed after " + elapsed());
   } finally {
     clearInterval(timer);
+    clearInterval(poller);
     setBusy(false);
   }
 }

@@ -168,6 +168,19 @@ body {
   width: 40%;
   animation: progress-slide 1.1s ease-in-out infinite;
 }
+/* Once the run reports real counts the bar fills by files handled instead. */
+.progress[data-state="running"][data-determinate="true"] .progress-fill {
+  width: var(--progress, 0%);
+  animation: none;
+  transition: width .35s ease;
+}
+.progress-count {
+  margin-top: .4rem;
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.progress-count:empty { display: none; }
 .progress[data-state="done"] .progress-fill {
   width: 100%;
   background: #22c55e;

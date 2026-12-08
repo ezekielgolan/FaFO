@@ -4,9 +4,11 @@
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
+import threading
 import zlib
 from pathlib import Path
 from typing import Optional
@@ -462,6 +464,20 @@ def upload():
     return jsonify({"uploaded": count})
 
 
+# Live progress of the organizer subprocess, polled by the web UI while a run
+# is in flight. The CLI prints "PROGRESS phase=… done=… total=…" lines (opt-in
+# via FAFO_PROGRESS=1); those are consumed here and kept out of the output.
+_RUN_STATE = {"active": False, "phase": "", "done": 0, "total": 0}
+_RUN_LOCK = threading.Lock()
+_PROGRESS_RE = re.compile(r"^PROGRESS phase=(\w+) done=(\d+) total=(\d+)\s*$")
+
+
+@app.route("/api/run/progress")
+def run_progress():
+    with _RUN_LOCK:
+        return jsonify(dict(_RUN_STATE))
+
+
 @app.route("/api/run", methods=["POST"])
 def run():
     opts = request.json or {}
@@ -503,22 +519,48 @@ def run():
     # uses the machine's own home, so files land in its Documents/Pictures/Movies.
     if root == WORKSPACE or WORKSPACE in root.parents:
         env["HOME"] = str(root)
+    env["FAFO_PROGRESS"] = "1"
 
+    lines: list[str] = []
+
+    def read_output(stream):
+        for line in stream:
+            match = _PROGRESS_RE.match(line)
+            if match:
+                with _RUN_LOCK:
+                    _RUN_STATE.update(
+                        phase=match.group(1),
+                        done=int(match.group(2)),
+                        total=int(match.group(3)),
+                    )
+                continue
+            lines.append(line)
+
+    with _RUN_LOCK:
+        _RUN_STATE.update(active=True, phase="starting", done=0, total=0)
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             args,
             cwd=str(root),
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
-            timeout=300,
+            bufsize=1,
         )
-        output = proc.stdout
-        if proc.stderr:
-            output += "\n" + proc.stderr if output else proc.stderr
-        return jsonify({"output": output, "exit_code": proc.returncode})
-    except subprocess.TimeoutExpired:
-        return jsonify({"output": "Process timed out after 300 seconds.", "exit_code": 124})
+        reader = threading.Thread(target=read_output, args=(proc.stdout,), daemon=True)
+        reader.start()
+        try:
+            proc.wait(timeout=300)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            reader.join(5)
+            return jsonify({"output": "Process timed out after 300 seconds.", "exit_code": 124})
+        reader.join(5)
+        return jsonify({"output": "".join(lines), "exit_code": proc.returncode})
+    finally:
+        with _RUN_LOCK:
+            _RUN_STATE.update(active=False, phase="", done=0, total=0)
 
 
 @app.route("/api/sample", methods=["POST"])

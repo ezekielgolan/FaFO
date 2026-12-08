@@ -36,6 +36,12 @@ def emit_status(reporter: StatusReporter, message: str) -> None:
         reporter(message)
 
 
+def emit_progress(phase: str, done: int, total: int) -> None:
+    """Machine-readable progress for the web UI (opt-in via FAFO_PROGRESS=1)."""
+    if os.environ.get("FAFO_PROGRESS") == "1":
+        print(f"PROGRESS phase={phase} done={done} total={total}", flush=True)
+
+
 def format_bytes(num_bytes: int) -> str:
     value = float(num_bytes)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -1066,6 +1072,7 @@ def main():
                 skipped += 1
                 continue
             scanned += 1
+            emit_progress("renaming", scanned - 1, total)
             stem = path.stem
             kind = get_file_kind(path)
             try:
@@ -1243,6 +1250,7 @@ def main():
             if is_within(path, script_dir):
                 continue
             organize_scanned += 1
+            emit_progress("organizing", organize_scanned, organize_total)
             dest = route_destination(path)
             if dest:
                 if args.dry_run:
