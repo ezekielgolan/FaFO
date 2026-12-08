@@ -43,12 +43,12 @@ the container; when that path isn't writable the app uses `~/FaFO-workspace`).
 
 ### Double-click launcher (macOS)
 
-`FaFO.app` is a small macOS app bundle with the FaFO icon: double-click it from Finder, or drag it
-to the Dock and click it there. It starts `FaFO Web.command` in a Terminal window and exits at once
-(that hand-off is what keeps macOS from showing "the application is not responding"). It looks for
-the repo where the bundle lives, then `~/FaFO`. Ctrl-C in the Terminal window stops the server.
+Double-click `Install FaFO app.command` once. It builds `~/Applications/FaFO.app` — a real macOS app
+carrying the FaFO icon that starts `FaFO Web.command` in Terminal — and reveals it in Finder. Drag
+that app into the Dock and click it there; Ctrl-C in the Terminal window stops the server. Run the
+installer again after moving the repo, since the app points at this folder.
 
-`FaFO Web.command` is that Terminal launcher; you can also run it directly:
+`FaFO Web.command` is the Terminal launcher the app opens; you can also run it directly:
 
 ```bash
 ln -sf "$PWD/FaFO Web.command" ~/fafo.command
