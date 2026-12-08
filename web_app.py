@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -467,9 +468,13 @@ def upload():
 # Live progress of the organizer subprocess, polled by the web UI while a run
 # is in flight. The CLI prints "PROGRESS phase=… done=… total=…" lines (opt-in
 # via FAFO_PROGRESS=1); those are consumed here and kept out of the output.
-_RUN_STATE = {"active": False, "phase": "", "done": 0, "total": 0}
+_RUN_STATE = {"active": False, "paused": False, "phase": "", "done": 0, "total": 0}
 _RUN_LOCK = threading.Lock()
 _PROGRESS_RE = re.compile(r"^PROGRESS phase=(\w+) done=(\d+) total=(\d+)\s*$")
+# Handle of the organizer subprocess currently running, so the UI can pause or
+# stop it midway. The CLI runs in its own process group so signals reach any
+# child processes (ffmpeg, etc.) it started.
+_RUN_PROC: Optional[subprocess.Popen] = None
 
 
 @app.route("/api/run/progress")
@@ -478,8 +483,45 @@ def run_progress():
         return jsonify(dict(_RUN_STATE))
 
 
+def _signal_run(sig) -> tuple[bool, Optional[str]]:
+    with _RUN_LOCK:
+        proc = _RUN_PROC
+    if proc is None or proc.poll() is not None:
+        return False, "No run in progress"
+    try:
+        os.killpg(os.getpgid(proc.pid), sig)
+    except OSError as exc:
+        return False, str(exc)
+    return True, None
+
+
+@app.route("/api/run/pause", methods=["POST"])
+def run_pause():
+    with _RUN_LOCK:
+        paused = not _RUN_STATE["paused"]
+    ok, error = _signal_run(signal.SIGSTOP if paused else signal.SIGCONT)
+    if not ok:
+        return jsonify({"paused": False, "error": error}), 409
+    with _RUN_LOCK:
+        _RUN_STATE["paused"] = paused
+    return jsonify({"paused": paused})
+
+
+@app.route("/api/run/stop", methods=["POST"])
+def run_stop():
+    # A stopped process does not act on SIGTERM until it continues.
+    _signal_run(signal.SIGCONT)
+    ok, error = _signal_run(signal.SIGTERM)
+    if not ok:
+        return jsonify({"stopped": False, "error": error}), 409
+    with _RUN_LOCK:
+        _RUN_STATE["paused"] = False
+    return jsonify({"stopped": True})
+
+
 @app.route("/api/run", methods=["POST"])
 def run():
+    global _RUN_PROC
     opts = request.json or {}
     args = [sys.executable, str(SCRIPT)]
 
@@ -540,7 +582,7 @@ def run():
             lines.append(line)
 
     with _RUN_LOCK:
-        _RUN_STATE.update(active=True, phase="starting", done=0, total=0)
+        _RUN_STATE.update(active=True, paused=False, phase="starting", done=0, total=0)
     try:
         proc = subprocess.Popen(
             args,
@@ -550,7 +592,10 @@ def run():
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            start_new_session=True,
         )
+        with _RUN_LOCK:
+            _RUN_PROC = proc
         reader = threading.Thread(target=read_output, args=(proc.stdout,), daemon=True)
         reader.start()
         try:
@@ -563,7 +608,8 @@ def run():
         return jsonify({"output": "".join(lines), "exit_code": proc.returncode})
     finally:
         with _RUN_LOCK:
-            _RUN_STATE.update(active=False, phase="", done=0, total=0)
+            _RUN_PROC = None
+            _RUN_STATE.update(active=False, paused=False, phase="", done=0, total=0)
 
 
 @app.route("/api/sample", methods=["POST"])

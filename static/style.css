@@ -144,6 +144,12 @@ body {
   font-size: 1rem;
   border-radius: 10px;
 }
+.btn-control {
+  flex: 0 0 auto;
+  padding: .8rem .9rem;
+  font-size: .85rem;
+  border-radius: 10px;
+}
 
 /* Run progress */
 .progress {
@@ -156,8 +162,11 @@ body {
   transition: opacity .2s ease;
 }
 .progress[data-state="running"],
+.progress[data-state="paused"],
 .progress[data-state="done"],
 .progress[data-state="error"] { opacity: 1; }
+/* A paused run keeps its bar visible but stops the sweep and the fill. */
+.progress[data-state="paused"] .progress-fill { animation-play-state: paused; transition: none; }
 .progress-fill {
   height: 100%;
   width: 0;
@@ -222,6 +231,10 @@ body {
 .run-status[data-state="done"] .status-dot { background: #22c55e; }
 .run-status[data-state="error"] { color: #b91c1c; }
 .run-status[data-state="error"] .status-dot { background: #ef4444; }
+.run-status[data-state="paused"] { color: #6d28d9; }
+.run-status[data-state="paused"] .status-dot { background: #8b5cf6; }
+.run-status[data-state="stopped"] { color: var(--text-muted); }
+.run-status[data-state="stopped"] .status-dot { background: #6b7280; }
 @keyframes status-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: .25; }

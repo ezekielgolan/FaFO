@@ -449,6 +449,48 @@ function setRunStatus(state, text) {
   setProgress(state);
 }
 
+// --- Pause / stop controls ---
+// Pause freezes the running organizer process; stop ends it. Both stay
+// disabled unless a run is in flight.
+const pauseBtns = [...document.querySelectorAll('[data-control="pause"]')];
+const stopBtns = [...document.querySelectorAll('[data-control="stop"]')];
+let paused = false;
+let stoppedByUser = false;
+
+function setControls(active) {
+  paused = false;
+  stoppedByUser = false;
+  for (const btn of pauseBtns) {
+    btn.disabled = !active;
+    btn.textContent = "⏸ Pause";
+  }
+  for (const btn of stopBtns) btn.disabled = !active;
+}
+
+async function togglePause() {
+  try {
+    const res = await api("/api/run/pause", "POST");
+    paused = !!res.paused;
+    for (const btn of pauseBtns) btn.textContent = paused ? "▶ Resume" : "⏸ Pause";
+    setRunStatus(paused ? "paused" : "running", paused ? "Paused" : "Running…");
+  } catch (err) {
+    setOutput("Error: " + err.message);
+  }
+}
+
+async function stopRun() {
+  for (const btn of stopBtns) btn.disabled = true;
+  stoppedByUser = true;
+  try {
+    await api("/api/run/stop", "POST");
+  } catch (err) {
+    /* the run request itself reports what happened */
+  }
+}
+
+for (const btn of pauseBtns) btn.addEventListener("click", togglePause);
+for (const btn of stopBtns) btn.addEventListener("click", stopRun);
+
 // --- Options mirror ---
 // The quick controls under the top Run button are a live copy of the Options
 // card: both stay in step, and the real controls (with ids) are the source.
@@ -507,11 +549,14 @@ async function runOrganizer(overrides = {}) {
     ...overrides,
   };
   setBusy(true);
+  setControls(true);
   terminal.innerHTML = '<div class="terminal-placeholder">Running organizer…</div>';
   const started = Date.now();
   const elapsed = () => ((Date.now() - started) / 1000).toFixed(1) + "s";
   setRunStatus("running", "Running… " + elapsed());
-  const timer = setInterval(() => setRunStatus("running", "Running… " + elapsed()), 1000);
+  const timer = setInterval(() => {
+    if (!paused) setRunStatus("running", "Running… " + elapsed());
+  }, 1000);
   const poller = setInterval(async () => {
     try {
       const progress = await api("/api/run/progress");
@@ -522,11 +567,12 @@ async function runOrganizer(overrides = {}) {
   }, 400);
   try {
     const res = await api("/api/run", "POST", opts);
-    setOutput(res.output);
+    setOutput(stoppedByUser ? res.output + "\n--- Stopped by user ---" : res.output);
     refreshFiles();
     refreshCategories();
     refreshProjects();
-    if (res.exit_code) setRunStatus("error", "Stopped with errors after " + elapsed());
+    if (stoppedByUser) setRunStatus("stopped", "Stopped after " + elapsed());
+    else if (res.exit_code) setRunStatus("error", "Stopped with errors after " + elapsed());
     else setRunStatus("done", "Finished in " + elapsed());
   } catch (err) {
     setOutput("Error: " + err.message);
@@ -535,6 +581,7 @@ async function runOrganizer(overrides = {}) {
     clearInterval(timer);
     clearInterval(poller);
     setBusy(false);
+    setControls(false);
   }
 }
 
