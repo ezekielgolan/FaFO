@@ -67,8 +67,9 @@
       <div class="suggest-row" id="suggestRow"></div>
     </section>
 
-    <!-- Run -->
-    <div class="run-standalone">
+    <!-- Options -->
+    <section class="card">
+      <div class="card-title">Options</div>
       <div class="run-row run-row-top">
         <button class="btn btn-primary btn-run" id="runBtnTop">▶ Run Organizer</button>
         <span class="run-status" data-state="idle">
@@ -76,32 +77,6 @@
         </span>
       </div>
       <div class="progress" data-state="idle"><div class="progress-fill"></div></div>
-    </div>
-
-    <!-- File list -->
-    <section class="card">
-      <div class="card-title">Files <span class="file-count" id="fileCount">(0)</span> <span class="file-count file-root" id="fileRoot"></span></div>
-      <div class="file-list" id="fileList">
-        <div class="empty-state">No files in workspace. Upload some or load samples.</div>
-      </div>
-    </section>
-
-    <!-- Categorize -->
-    <section class="card">
-      <div class="card-title">Categorize <span class="file-count" id="categorySummary"></span></div>
-      <p class="card-hint">Sort files into Documents, Pictures, Movies and more by what they are.</p>
-      <div class="action-row">
-        <button class="btn btn-primary" id="categorizeBtn">Categorize files</button>
-        <button class="btn btn-secondary" id="previewCategorizeBtn">Preview only</button>
-      </div>
-      <div class="category-grid" id="categoryGrid">
-        <div class="empty-state">No files yet. Upload some or load samples.</div>
-      </div>
-    </section>
-
-    <!-- Options -->
-    <section class="card">
-      <div class="card-title">Options</div>
       <div class="options-grid">
         <label class="option">
           <input type="checkbox" id="dryRun" checked>
@@ -147,6 +122,27 @@
         </span>
       </div>
       <div class="progress" data-state="idle"><div class="progress-fill"></div></div>
+    </section>
+
+    <!-- File list -->
+    <section class="card">
+      <div class="card-title">Files <span class="file-count" id="fileCount">(0)</span> <span class="file-count file-root" id="fileRoot"></span></div>
+      <div class="file-list" id="fileList">
+        <div class="empty-state">No files in workspace. Upload some or load samples.</div>
+      </div>
+    </section>
+
+    <!-- Categorize -->
+    <section class="card">
+      <div class="card-title">Categorize <span class="file-count" id="categorySummary"></span></div>
+      <p class="card-hint">Sort files into Documents, Pictures, Movies and more by what they are.</p>
+      <div class="action-row">
+        <button class="btn btn-primary" id="categorizeBtn">Categorize files</button>
+        <button class="btn btn-secondary" id="previewCategorizeBtn">Preview only</button>
+      </div>
+      <div class="category-grid" id="categoryGrid">
+        <div class="empty-state">No files yet. Upload some or load samples.</div>
+      </div>
     </section>
 
     <!-- Output -->
