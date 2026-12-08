@@ -91,6 +91,12 @@
     <!-- Options -->
     <section class="card">
       <div class="card-title">Options</div>
+      <div class="run-row run-row-top">
+        <button class="btn btn-primary btn-run" id="runBtnTop">▶ Run Organizer</button>
+        <span class="run-status" data-state="idle">
+          <span class="status-dot"></span><span class="run-status-text">Idle</span>
+        </span>
+      </div>
       <div class="options-grid">
         <label class="option">
           <input type="checkbox" id="dryRun" checked>
@@ -131,8 +137,8 @@
       </div>
       <div class="run-row">
         <button class="btn btn-primary btn-run" id="runBtn">▶ Run Organizer</button>
-        <span class="run-status" id="runStatus" data-state="idle">
-          <span class="status-dot"></span><span id="runStatusText">Idle</span>
+        <span class="run-status" data-state="idle">
+          <span class="status-dot"></span><span class="run-status-text">Idle</span>
         </span>
       </div>
     </section>

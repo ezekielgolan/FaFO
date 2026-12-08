@@ -6,6 +6,8 @@ const fileList = $("fileList");
 const fileCount = $("fileCount");
 const terminal = $("terminal");
 const runBtn = $("runBtn");
+const runBtnTop = $("runBtnTop");
+const runBtns = [runBtnTop, runBtn];
 const keyBadge = $("keyBadge");
 const categoryGrid = $("categoryGrid");
 const categorySummary = $("categorySummary");
@@ -406,21 +408,21 @@ $("clearOutput").addEventListener("click", () => {
 });
 
 // --- Run status ---
-const runStatus = $("runStatus");
-const runStatusText = $("runStatusText");
+const runStatuses = document.querySelectorAll(".run-status");
+const runStatusTexts = document.querySelectorAll(".run-status-text");
 
 function setRunStatus(state, text) {
-  runStatus.dataset.state = state;
-  runStatusText.textContent = text;
+  for (const el of runStatuses) el.dataset.state = state;
+  for (const el of runStatusTexts) el.textContent = text;
 }
 
 // --- Run ---
 function setBusy(busy) {
-  for (const btn of [runBtn, categorizeBtn, previewCategorizeBtn]) btn.disabled = busy;
+  for (const btn of [...runBtns, categorizeBtn, previewCategorizeBtn]) btn.disabled = busy;
   for (const btn of document.querySelectorAll(".project-actions button, .project-remove")) {
     btn.disabled = busy;
   }
-  runBtn.textContent = busy ? "⏳ Running…" : "▶ Run Organizer";
+  for (const btn of runBtns) btn.textContent = busy ? "⏳ Running…" : "▶ Run Organizer";
   categorizeBtn.textContent = busy ? "⏳ Categorizing…" : "Categorize files";
 }
 
@@ -459,7 +461,7 @@ async function runOrganizer(overrides = {}) {
   }
 }
 
-runBtn.addEventListener("click", () => runOrganizer());
+for (const btn of runBtns) btn.addEventListener("click", () => runOrganizer());
 categorizeBtn.addEventListener("click", () => runOrganizer({ organize: true, dry_run: false }));
 previewCategorizeBtn.addEventListener("click", () => runOrganizer({ organize: true, dry_run: true }));
 
