@@ -571,6 +571,7 @@ async function runOrganizer(overrides = {}) {
     refreshFiles();
     refreshCategories();
     refreshProjects();
+    refreshHistory();
     if (stoppedByUser) setRunStatus("stopped", "Stopped after " + elapsed());
     else if (res.exit_code) setRunStatus("error", "Stopped with errors after " + elapsed());
     else setRunStatus("done", "Finished in " + elapsed());
@@ -582,6 +583,56 @@ async function runOrganizer(overrides = {}) {
     clearInterval(poller);
     setBusy(false);
     setControls(false);
+  }
+}
+
+// --- Run history ---
+// Past runs are kept on the server; each entry expands to its full output.
+const historyList = $("historyList");
+let historyCount = -1;
+
+function historyFlags(rec) {
+  const flags = rec.flags || [];
+  const names = { "-r": "recursive", "--dry-run": "dry run", "--organize": "organize" };
+  const parts = flags.map((f) => names[f] || f.replace(/^--?/, ""));
+  return parts.length ? parts.join(" · ") : "default options";
+}
+
+function historyRow(rec) {
+  const when = new Date(rec.started * 1000).toLocaleString();
+  const result = rec.exit_code ? `exit ${rec.exit_code}` : "ok";
+  return `<details class="history-item" data-id="${esc(rec.id)}">
+    <summary>
+      <span class="history-when">${esc(when)}</span>
+      <span class="history-meta">${esc(rec.root)} — ${esc(historyFlags(rec))}</span>
+      <span class="history-exit ${rec.exit_code ? "bad" : "ok"}">${esc(result)} · ${esc(String(rec.seconds))}s</span>
+    </summary>
+    <pre class="history-output">Loading…</pre>
+  </details>`;
+}
+
+async function refreshHistory() {
+  try {
+    const records = await api("/api/history");
+    if (records.length === historyCount) return;
+    historyCount = records.length;
+    historyList.innerHTML = records.length
+      ? records.map(historyRow).join("")
+      : '<div class="empty-state">No runs yet.</div>';
+    for (const item of historyList.querySelectorAll(".history-item")) {
+      item.addEventListener("toggle", async () => {
+        if (!item.open || item.dataset.loaded) return;
+        item.dataset.loaded = "1";
+        try {
+          const rec = await api("/api/history/" + item.dataset.id);
+          item.querySelector(".history-output").textContent = rec.output || "(no output)";
+        } catch (err) {
+          item.querySelector(".history-output").textContent = "Could not load this run: " + err.message;
+        }
+      });
+    }
+  } catch (err) {
+    historyList.innerHTML = '<div class="empty-state">Could not load run history.</div>';
   }
 }
 
@@ -627,4 +678,5 @@ async function loadPaths() {
   refreshFiles();
   refreshCategories();
   refreshProjects();
+  refreshHistory();
 })();

@@ -10,6 +10,8 @@ import struct
 import subprocess
 import sys
 import threading
+import time
+import uuid
 import zlib
 from pathlib import Path
 from typing import Optional
@@ -483,6 +485,58 @@ def run_progress():
         return jsonify(dict(_RUN_STATE))
 
 
+# Every completed run is appended to a history file so past runs can be read
+# back after the output panel has been overwritten.
+HISTORY_FILE = WORKSPACE / ".fafo" / "run-history.jsonl"
+HISTORY_LIMIT = 100
+HISTORY_OUTPUT_CHARS = 20000
+
+
+def _load_history(limit: int = HISTORY_LIMIT) -> list[dict]:
+    if not HISTORY_FILE.exists():
+        return []
+    records = []
+    for line in HISTORY_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return records[-limit:]
+
+
+def _append_history(record: dict) -> None:
+    try:
+        HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        records = _load_history(HISTORY_LIMIT - 1)
+        records.append(record)
+        with HISTORY_FILE.open("w", encoding="utf-8") as fh:
+            for rec in records:
+                fh.write(json.dumps(rec) + "\n")
+    except OSError:
+        # History is a convenience; never fail the run over it.
+        pass
+
+
+@app.route("/api/history")
+def history():
+    records = [
+        {key: value for key, value in rec.items() if key != "output"}
+        for rec in reversed(_load_history())
+    ]
+    return jsonify(records)
+
+
+@app.route("/api/history/<record_id>")
+def history_record(record_id):
+    for rec in reversed(_load_history()):
+        if rec.get("id") == record_id:
+            return jsonify(rec)
+    return jsonify({"error": "Unknown run"}), 404
+
+
 def _signal_run(sig) -> tuple[bool, Optional[str]]:
     with _RUN_LOCK:
         proc = _RUN_PROC
@@ -581,6 +635,8 @@ def run():
                 continue
             lines.append(line)
 
+    started_at = time.time()
+    exit_code: Optional[int] = None
     with _RUN_LOCK:
         _RUN_STATE.update(active=True, paused=False, phase="starting", done=0, total=0)
     try:
@@ -603,13 +659,27 @@ def run():
         except subprocess.TimeoutExpired:
             proc.kill()
             reader.join(5)
+            exit_code = 124
             return jsonify({"output": "Process timed out after 300 seconds.", "exit_code": 124})
         reader.join(5)
+        exit_code = proc.returncode
         return jsonify({"output": "".join(lines), "exit_code": proc.returncode})
     finally:
         with _RUN_LOCK:
             _RUN_PROC = None
             _RUN_STATE.update(active=False, paused=False, phase="", done=0, total=0)
+        _append_history(
+            {
+                "id": uuid.uuid4().hex[:12],
+                "started": started_at,
+                "seconds": round(time.time() - started_at, 1),
+                "root": str(root),
+                "flags": [a for a in args[2:] if a.startswith("-") and a != "--model"],
+                "model": model,
+                "exit_code": exit_code,
+                "output": "".join(lines)[-HISTORY_OUTPUT_CHARS:],
+            }
+        )
 
 
 @app.route("/api/sample", methods=["POST"])
