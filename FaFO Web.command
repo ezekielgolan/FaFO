@@ -42,6 +42,11 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   echo "Note: ffmpeg is not installed (only needed for video files)."
 fi
 
+if [ -z "${OPENAI_API_KEY:-}" ]; then
+  echo "Note: OPENAI_API_KEY is not set — AI renaming is off (organize-only still works)."
+  echo "      Put it in \"$PWD/$ENV_FILE\" as: OPENAI_API_KEY=sk-..."
+fi
+
 export WORKSPACE_DIR="${WORKSPACE_DIR:-$HOME/FaFO-workspace}"
 
 ( sleep 2; open "$URL" ) &
