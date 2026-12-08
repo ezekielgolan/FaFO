@@ -29,6 +29,12 @@ If you only want moving and not AI renaming:
 python3 "/absolute/path/to/files and folders organizer.py" -r --organize-only
 ```
 
+## Project-first filing
+
+Upload the contents of a parent folder: loose files to sort, plus one folder per project. Existing files in project folders are examples and stay put. In **Project filing**, choose the workspace (`.`) or an existing relative subfolder and click **Review Files**. Correct the project and folder in the table, then apply. Unassigned files stay untouched; filenames are preserved and conflicting destinations are rejected. Corrections are stored per root in `.fafo-lessons.json`. The web app moves workspace copies, not files on your computer.
+
+AI suggestions send batches of names, text excerpts, folder lists and examples to OpenAI. Turn suggestions off for manual review. Locally, `python3 "files and folders organizer.py" --projects --root ~/Desktop --dry-run` prints the plan; omit `--dry-run` to confirm moves interactively.
+
 ## Notes
 
 - The organizer script uses the current working directory as the root it processes.
