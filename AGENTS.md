@@ -28,7 +28,7 @@ uploaded filename. Folders can be picked (folder input, `webkitRelativePath`) or
 
 The web UI runs `"files and folders organizer.py"` as a **subprocess** with:
 - `cwd` = the workspace directory (so `Path.cwd()` in the script resolves there)
-- `HOME` = the workspace directory (so `--organize` moves files into subfolders of the workspace, not the container's real home)
+- `HOME` = the folder being organized (workspace, project, or a folder picked via the local path option), so `--organize` moves files into that same folder's `Documents`/`Pictures`/`Movies`, never the container's real home or the workspace
 
 ## Dependencies
 
@@ -55,6 +55,20 @@ run with PyMuPDF >= 1.26, which leaked into the web UI's output panel.
 ## Secrets
 
 - `OPENAI_API_KEY` — required for AI renaming; not needed for `--organize-only` mode. Delivered via `/run/base44/app.env`.
+
+## Projects index
+
+`web_app.py` keeps a project registry in `<workspace>/.fafo/projects.json` (seeded with
+Ezekiel's Base44 projects). Each project has its own category tree under
+`Projects/<name>/`; `Documents/<name>`, `Pictures/<name>`, `Movies/<name>`,
+`Applications/<name>` and `Music/<name>` are symlinks into it, so a file is reachable
+both ways.
+
+- Categorizing a project runs the organizer with `cwd` and `HOME` set to
+  `Projects/<name>`, so its `Path.home()` destinations stay inside that project.
+- Workspace-wide scans skip `Projects/` and `.fafo/` (see `iter_supported_paths` and
+  `prune_empty_directories`), so a global run never reorganizes the project trees.
+- `Clear Workspace` keeps the registry and re-creates each project's folders and links.
 
 ## Verifying it works
 

@@ -6,7 +6,21 @@ const fileList = $("fileList");
 const fileCount = $("fileCount");
 const terminal = $("terminal");
 const runBtn = $("runBtn");
+const runBtnTop = $("runBtnTop");
+const runBtns = [runBtnTop, runBtn];
 const keyBadge = $("keyBadge");
+const categoryGrid = $("categoryGrid");
+const categorySummary = $("categorySummary");
+const categorizeBtn = $("categorizeBtn");
+const previewCategorizeBtn = $("previewCategorizeBtn");
+const projectGrid = $("projectGrid");
+const projectSummary = $("projectSummary");
+const projectName = $("projectName");
+const suggestRow = $("suggestRow");
+const uploadTarget = $("uploadTarget");
+const localPath = $("localPath");
+const useWorkspaceBtn = $("useWorkspaceBtn");
+const fileRoot = $("fileRoot");
 
 // --- Helpers ---
 function fmtSize(bytes) {
@@ -27,6 +41,14 @@ function fileIcon(name) {
   return map[ext] || "📎";
 }
 
+function esc(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 // --- API ---
 async function api(path, method = "GET", body = null) {
   const opts = { method };
@@ -42,12 +64,28 @@ async function api(path, method = "GET", body = null) {
   return res.json();
 }
 
+// --- Folder target ---
+function pathQuery() {
+  const value = localPath.value.trim();
+  return value ? "?path=" + encodeURIComponent(value) : "";
+}
+
+function showPathError(container, error) {
+  container.innerHTML = `<div class="empty-state">${esc(error || "Could not read that folder.")}</div>`;
+}
+
 // --- File list ---
 async function refreshFiles() {
-  const files = await api("/api/files");
+  const files = await api("/api/files" + pathQuery());
+  fileRoot.textContent = localPath.value.trim();
+  if (!Array.isArray(files)) {
+    fileCount.textContent = "";
+    showPathError(fileList, files.error);
+    return;
+  }
   fileCount.textContent = `(${files.length})`;
   if (files.length === 0) {
-    fileList.innerHTML = '<div class="empty-state">No files in workspace. Upload some or load samples.</div>';
+    fileList.innerHTML = '<div class="empty-state">No files in this folder. Upload some or load samples.</div>';
     return;
   }
   fileList.innerHTML = files
@@ -62,6 +100,198 @@ async function refreshFiles() {
     .join("");
 }
 
+// --- Categories ---
+async function refreshCategories() {
+  const groups = await api("/api/categories" + pathQuery());
+  if (!Array.isArray(groups)) {
+    categorySummary.textContent = "";
+    showPathError(categoryGrid, groups.error);
+    return;
+  }
+  const total = groups.reduce((sum, g) => sum + g.count, 0);
+  const shown = groups.filter((g) => g.count > 0).sort((a, b) => b.count - a.count);
+  categorySummary.textContent = total ? `${total} file${total === 1 ? "" : "s"}` : "";
+  if (!shown.length) {
+    categoryGrid.innerHTML = '<div class="empty-state">No files yet. Upload some or load samples.</div>';
+    return;
+  }
+  categoryGrid.innerHTML = shown
+    .map((g) => {
+      const files = g.files
+        .slice(0, 3)
+        .map(
+          (f) =>
+            `<li>${esc(f.name)}${f.project ? ` <span class="file-project">${esc(f.project)}</span>` : ""}</li>`
+        )
+        .join("");
+      const more = g.count > 3 ? `<li class="category-more">+${g.count - 3} more</li>` : "";
+      return `
+        <div class="category-tile">
+          <div class="category-head">
+            <span class="category-icon">${g.icon}</span>
+            <span class="category-label">${esc(g.label)}</span>
+            <span class="category-count">${g.count}</span>
+          </div>
+          <div class="category-folder">${esc(g.folder || "workspace root")}/</div>
+          <ul class="category-files">${files}${more}</ul>
+        </div>`;
+    })
+    .join("");
+}
+
+// --- Projects ---
+let projectList = [];
+
+function projectTile(p) {
+  const cats = p.categories.length
+    ? p.categories
+        .map((c) => `<span class="cat-chip">${c.icon} ${esc(c.label)} <b>${c.count}</b></span>`)
+        .join("")
+    : '<span class="cat-chip muted">No files yet</span>';
+  const links = p.links.length
+    ? `<div class="project-links">Also found at ${p.links.map((l) => `<code>${esc(l)}</code>`).join(" · ")}</div>`
+    : "";
+  return `
+    <div class="project-tile">
+      <div class="project-head">
+        <span class="project-icon">📦</span>
+        <span class="project-name" title="${esc(p.path)}">${esc(p.name)}</span>
+        <span class="project-count">${p.total}</span>
+        <button class="project-remove" data-remove="${esc(p.name)}" title="Remove project (files stay on disk)">×</button>
+      </div>
+      ${p.note ? `<div class="project-note">${esc(p.note)}</div>` : ""}
+      <div class="project-cats">${cats}</div>
+      ${links}
+      <div class="project-actions">
+        <button class="btn btn-small btn-primary" data-categorize="${esc(p.name)}">Categorize</button>
+        <button class="btn btn-small btn-secondary" data-upload="${esc(p.name)}">Add files</button>
+      </div>
+    </div>`;
+}
+
+function syncUploadTarget() {
+  const current = uploadTarget.value;
+  uploadTarget.innerHTML =
+    '<option value="">Workspace root</option>' +
+    projectList.map((p) => `<option value="${esc(p.name)}">📦 ${esc(p.name)}</option>`).join("");
+  if (projectList.some((p) => p.name === current)) uploadTarget.value = current;
+}
+
+function renderSuggestions(suggested) {
+  suggestRow.innerHTML = suggested.length
+    ? '<span class="suggest-label">Suggestions:</span>' +
+      suggested
+        .map((n) => `<button class="suggest-chip" data-suggest="${esc(n)}">+ ${esc(n)}</button>`)
+        .join("")
+    : "";
+}
+
+async function refreshProjects() {
+  const data = await api("/api/projects");
+  projectList = data.projects || [];
+  const totalFiles = projectList.reduce((sum, p) => sum + p.total, 0);
+  projectSummary.textContent = projectList.length
+    ? `${projectList.length} project${projectList.length === 1 ? "" : "s"} · ${totalFiles} file${totalFiles === 1 ? "" : "s"}`
+    : "";
+  projectGrid.innerHTML = projectList.length
+    ? projectList.map(projectTile).join("")
+    : '<div class="empty-state">No projects yet.</div>';
+  syncUploadTarget();
+  renderSuggestions(data.suggested || []);
+}
+
+async function addProject(name) {
+  const trimmed = (name || "").trim();
+  if (!trimmed) return;
+  await api("/api/projects", "POST", { name: trimmed });
+  projectName.value = "";
+  refreshProjects();
+}
+
+$("addProjectBtn").addEventListener("click", () => addProject(projectName.value));
+projectName.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") addProject(projectName.value);
+});
+
+suggestRow.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-suggest]");
+  if (chip) addProject(chip.dataset.suggest);
+});
+
+projectGrid.addEventListener("click", async (e) => {
+  const categorize = e.target.closest("[data-categorize]");
+  if (categorize) {
+    return runOrganizer({ project: categorize.dataset.categorize, organize: true, dry_run: false });
+  }
+  const add = e.target.closest("[data-upload]");
+  if (add) {
+    uploadTarget.value = add.dataset.upload;
+    fileInput.click();
+    return;
+  }
+  const remove = e.target.closest("[data-remove]");
+  if (remove) {
+    if (!confirm(`Remove project "${remove.dataset.remove}"? Files stay on disk.`)) return;
+    await api("/api/projects", "DELETE", { name: remove.dataset.remove });
+    refreshProjects();
+  }
+});
+
+// --- Needs review ---
+// Files whose project match was not clear enough are listed here for a decision.
+const reviewCard = $("reviewCard");
+const reviewList = $("reviewList");
+const reviewCount = $("reviewCount");
+
+function reviewRow(item, projects) {
+  const options = projects
+    .map((name) => `<option value="${esc(name)}"${name === item.project ? " selected" : ""}>📦 ${esc(name)}</option>`)
+    .join("");
+  return `<div class="review-item">
+    <div class="review-file" title="${esc(item.path)}">${esc(item.name)}</div>
+    <div class="review-meta">${item.project ? `Looks like <b>${esc(item.project)}</b>` : "No clear project"}</div>
+    <div class="review-actions">
+      <select aria-label="Project for ${esc(item.name)}">
+        <option value="">Keep in category folder</option>
+        ${options}
+      </select>
+      <button class="btn btn-small btn-primary" data-review-apply="${esc(item.path)}">Apply</button>
+    </div>
+  </div>`;
+}
+
+async function refreshPending() {
+  try {
+    const data = await api("/api/pending");
+    const items = data.items || [];
+    reviewCard.hidden = !items.length;
+    reviewCount.textContent = items.length ? `(${items.length})` : "";
+    reviewList.innerHTML = items.length
+      ? items.map((item) => reviewRow(item, data.projects || [])).join("")
+      : "";
+  } catch (err) {
+    reviewCard.hidden = true;
+  }
+}
+
+reviewList.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-review-apply]");
+  if (!btn) return;
+  const select = btn.closest(".review-item").querySelector("select");
+  btn.disabled = true;
+  try {
+    await api("/api/pending/resolve", "POST", {
+      path: btn.dataset.reviewApply,
+      project: select ? select.value : "",
+    });
+  } finally {
+    refreshPending();
+    refreshFiles();
+    refreshProjects();
+    refreshCategories();
+  }
+});
+
 // --- Upload ---
 // Uploads [{ file, path }] pairs, where path is relative to the chosen folder.
 async function uploadEntries(entries) {
@@ -69,8 +299,11 @@ async function uploadEntries(entries) {
   const fd = new FormData();
   for (const e of entries) fd.append("files", e.file);
   fd.append("paths", JSON.stringify(entries.map((e) => e.path)));
+  fd.append("project", uploadTarget.value);
   await api("/api/upload", "POST", fd);
   refreshFiles();
+  refreshCategories();
+  refreshProjects();
 }
 
 function uploadFiles(files) {
@@ -192,10 +425,14 @@ dropZone.addEventListener("drop", async (e) => {
 $("sampleBtn").addEventListener("click", async () => {
   await api("/api/sample", "POST");
   refreshFiles();
+  refreshCategories();
+  refreshProjects();
 });
 $("clearBtn").addEventListener("click", async () => {
   await api("/api/clear", "POST");
   refreshFiles();
+  refreshCategories();
+  refreshProjects();
 });
 
 // --- Output ---
@@ -226,47 +463,283 @@ $("clearOutput").addEventListener("click", () => {
 });
 
 // --- Run status ---
-const runStatus = $("runStatus");
-const runStatusText = $("runStatusText");
+const runStatuses = document.querySelectorAll(".run-status");
+const runStatusTexts = document.querySelectorAll(".run-status-text");
+const progressBars = document.querySelectorAll(".progress");
+const progressCounts = document.querySelectorAll(".progress-count");
+let progressReset;
 
-function setRunStatus(state, text) {
-  runStatus.dataset.state = state;
-  runStatusText.textContent = text;
+// The bar fills with the files the organizer has handled so far; until the
+// first count arrives it sweeps to show that work is under way, then fills on
+// completion (green) or failure (red) and hides again.
+function setProgress(state) {
+  clearTimeout(progressReset);
+  for (const el of progressBars) el.dataset.state = state;
+  if (state !== "running") {
+    for (const el of progressBars) el.dataset.determinate = "false";
+    for (const el of progressCounts) el.textContent = "";
+  }
+  if (state === "done" || state === "error") {
+    progressReset = setTimeout(() => {
+      for (const el of progressBars) el.dataset.state = "idle";
+    }, 1600);
+  }
 }
 
+function applyRunProgress(progress) {
+  const done = progress.done || 0;
+  const total = progress.total || 0;
+  const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
+  for (const el of progressBars) {
+    el.dataset.determinate = total > 0 ? "true" : "false";
+    el.style.setProperty("--progress", pct + "%");
+  }
+  const label = total > 0 ? `${done} / ${total} files` : "Preparing…";
+  for (const el of progressCounts) el.textContent = label;
+}
+
+function setRunStatus(state, text) {
+  for (const el of runStatuses) el.dataset.state = state;
+  for (const el of runStatusTexts) el.textContent = text;
+  setProgress(state);
+}
+
+// --- Pause / stop controls ---
+// Pause freezes the running organizer process; stop ends it. Both stay
+// disabled unless a run is in flight.
+const pauseBtns = [...document.querySelectorAll('[data-control="pause"]')];
+const stopBtns = [...document.querySelectorAll('[data-control="stop"]')];
+let paused = false;
+let stoppedByUser = false;
+
+function setControls(active) {
+  paused = false;
+  stoppedByUser = false;
+  for (const btn of pauseBtns) {
+    btn.disabled = !active;
+    btn.textContent = "⏸ Pause";
+  }
+  for (const btn of stopBtns) btn.disabled = !active;
+}
+
+async function togglePause() {
+  try {
+    const res = await api("/api/run/pause", "POST");
+    paused = !!res.paused;
+    for (const btn of pauseBtns) btn.textContent = paused ? "▶ Resume" : "⏸ Pause";
+    setRunStatus(paused ? "paused" : "running", paused ? "Paused" : "Running…");
+  } catch (err) {
+    setOutput("Error: " + err.message);
+  }
+}
+
+async function stopRun() {
+  for (const btn of stopBtns) btn.disabled = true;
+  stoppedByUser = true;
+  try {
+    await api("/api/run/stop", "POST");
+  } catch (err) {
+    /* the run request itself reports what happened */
+  }
+}
+
+for (const btn of pauseBtns) btn.addEventListener("click", togglePause);
+for (const btn of stopBtns) btn.addEventListener("click", stopRun);
+
+// --- Options mirror ---
+// The quick controls under the top Run button are a live copy of the Options
+// card: both stay in step, and the real controls (with ids) are the source.
+// Choices are remembered across page reloads so a refresh cannot silently
+// put a run back on its defaults (Dry Run starts checked).
+const OPTION_STORE = "fafo.options";
+
+function buildOptionsMirror() {
+  const source = document.querySelector(".options-grid:not(.options-mirror)");
+  const mirror = $("optionsMirror");
+  if (!source || !mirror) return;
+
+  const controls = (root) => [...root.querySelectorAll("input, select")];
+  const copy = (from, to) => {
+    if (from.type === "checkbox") to.checked = from.checked;
+    else to.value = from.value;
+  };
+  const save = () => {
+    const data = {};
+    for (const el of controls(source)) {
+      if (!el.id) continue;
+      data[el.id] = el.type === "checkbox" ? el.checked : el.value;
+    }
+    try {
+      localStorage.setItem(OPTION_STORE, JSON.stringify(data));
+    } catch (err) {
+      /* storage unavailable: keep the in-page choices */
+    }
+  };
+
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(OPTION_STORE) || "{}");
+  } catch (err) {
+    saved = {};
+  }
+  for (const el of controls(source)) {
+    if (!el.id || !(el.id in saved)) continue;
+    if (el.type === "checkbox") el.checked = !!saved[el.id];
+    else el.value = saved[el.id];
+  }
+
+  for (const label of source.querySelectorAll(".option")) {
+    const clone = label.cloneNode(true);
+    for (const el of clone.querySelectorAll("[id]")) el.removeAttribute("id");
+    mirror.appendChild(clone);
+  }
+
+  const mirrored = controls(mirror);
+  controls(source).forEach((real, i) => {
+    const twin = mirrored[i];
+    copy(real, twin);
+    real.addEventListener("change", () => {
+      copy(real, twin);
+      save();
+    });
+    twin.addEventListener("change", () => {
+      copy(twin, real);
+      copy(real, twin);
+      save();
+    });
+  });
+}
+buildOptionsMirror();
+
 // --- Run ---
-runBtn.addEventListener("click", async () => {
+function setBusy(busy) {
+  for (const btn of [...runBtns, categorizeBtn, previewCategorizeBtn]) btn.disabled = busy;
+  for (const btn of document.querySelectorAll(".project-actions button, .project-remove")) {
+    btn.disabled = busy;
+  }
+  for (const btn of runBtns) btn.textContent = busy ? "⏳ Running…" : "▶ Run Organizer";
+  categorizeBtn.textContent = busy ? "⏳ Categorizing…" : "Categorize files";
+}
+
+async function runOrganizer(overrides = {}) {
   const opts = {
+    path: localPath.value.trim(),
     dry_run: $("dryRun").checked,
     recursive: $("recursive").checked,
     organize_only: $("organizeOnly").checked,
     organize: $("organize").checked,
     mnemonically_boosted: $("mnemonicallyBoosted").checked,
     prune_empty_dirs: $("pruneEmptyDirs").checked,
+    dedupe: $("dedupe").checked,
     trace: $("trace").checked,
     model: $("model").value,
+    ...overrides,
   };
-  runBtn.disabled = true;
-  runBtn.textContent = "⏳ Running…";
+  setBusy(true);
+  setControls(true);
   terminal.innerHTML = '<div class="terminal-placeholder">Running organizer…</div>';
   const started = Date.now();
   const elapsed = () => ((Date.now() - started) / 1000).toFixed(1) + "s";
   setRunStatus("running", "Running… " + elapsed());
-  const timer = setInterval(() => setRunStatus("running", "Running… " + elapsed()), 1000);
+  const timer = setInterval(() => {
+    if (!paused) setRunStatus("running", "Running… " + elapsed());
+  }, 1000);
+  const poller = setInterval(async () => {
+    try {
+      const progress = await api("/api/run/progress");
+      if (progress.active) applyRunProgress(progress);
+    } catch (err) {
+      /* the run itself reports any real failure */
+    }
+  }, 400);
   try {
     const res = await api("/api/run", "POST", opts);
-    setOutput(res.output);
+    setOutput(stoppedByUser ? res.output + "\n--- Stopped by user ---" : res.output);
     refreshFiles();
-    setRunStatus("done", "Finished in " + elapsed());
+    refreshCategories();
+    refreshProjects();
+    refreshPending();
+    refreshHistory();
+    if (stoppedByUser) setRunStatus("stopped", "Stopped after " + elapsed());
+    else if (res.exit_code) setRunStatus("error", "Stopped with errors after " + elapsed());
+    else setRunStatus("done", "Finished in " + elapsed());
   } catch (err) {
     setOutput("Error: " + err.message);
     setRunStatus("error", "Failed after " + elapsed());
   } finally {
     clearInterval(timer);
-    runBtn.disabled = false;
-    runBtn.textContent = "▶ Run Organizer";
+    clearInterval(poller);
+    setBusy(false);
+    setControls(false);
   }
-});
+}
+
+// --- Run history ---
+// Past runs are kept on the server; each entry expands to its full output.
+const historyList = $("historyList");
+let historyCount = -1;
+
+function historyFlags(rec) {
+  const flags = rec.flags || [];
+  const names = { "-r": "recursive", "--dry-run": "dry run", "--organize": "organize" };
+  const parts = flags.map((f) => names[f] || f.replace(/^--?/, ""));
+  return parts.length ? parts.join(" · ") : "default options";
+}
+
+function historyOutcome(rec) {
+  const o = rec.outcome || {};
+  const parts = [];
+  if (o.renamed) parts.push(`${o.renamed} renamed`);
+  if (o.moved) parts.push(`${o.moved} moved`);
+  if (o.planned) parts.push(`${o.planned} planned`);
+  if (o.needs_review) parts.push(`${o.needs_review} needs review`);
+  if (o.duplicates) parts.push(`${o.duplicates} duplicates deleted`);
+  return parts.join(" · ");
+}
+
+function historyRow(rec) {
+  const when = new Date(rec.started * 1000).toLocaleString();
+  const result = rec.exit_code ? `exit ${rec.exit_code}` : "ok";
+  const outcome = historyOutcome(rec);
+  return `<details class="history-item" data-id="${esc(rec.id)}">
+    <summary>
+      <span class="history-when">${esc(when)}</span>
+      <span class="history-meta">${esc(rec.root)} — ${esc(historyFlags(rec))}</span>
+      ${outcome ? `<span class="history-outcome">${esc(outcome)}</span>` : ""}
+      <span class="history-exit ${rec.exit_code ? "bad" : "ok"}">${esc(result)} · ${esc(String(rec.seconds))}s</span>
+    </summary>
+    <pre class="history-output">Loading…</pre>
+  </details>`;
+}
+
+async function refreshHistory() {
+  try {
+    const records = await api("/api/history");
+    if (records.length === historyCount) return;
+    historyCount = records.length;
+    historyList.innerHTML = records.length
+      ? records.map(historyRow).join("")
+      : '<div class="empty-state">No runs yet.</div>';
+    for (const item of historyList.querySelectorAll(".history-item")) {
+      item.addEventListener("toggle", async () => {
+        if (!item.open || item.dataset.loaded) return;
+        item.dataset.loaded = "1";
+        try {
+          const rec = await api("/api/history/" + item.dataset.id);
+          item.querySelector(".history-output").textContent = rec.output || "(no output)";
+        } catch (err) {
+          item.querySelector(".history-output").textContent = "Could not load this run: " + err.message;
+        }
+      });
+    }
+  } catch (err) {
+    historyList.innerHTML = '<div class="empty-state">Could not load run history.</div>';
+  }
+}
+
+for (const btn of runBtns) btn.addEventListener("click", () => runOrganizer());
+categorizeBtn.addEventListener("click", () => runOrganizer({ organize: true, dry_run: false }));
+previewCategorizeBtn.addEventListener("click", () => runOrganizer({ organize: true, dry_run: true }));
 
 // --- Key status ---
 async function checkKey() {
@@ -280,6 +753,32 @@ async function checkKey() {
   }
 }
 
+// --- Local folder ---
+let workspacePath = "";
+
+localPath.addEventListener("change", () => {
+  refreshFiles();
+  refreshCategories();
+});
+useWorkspaceBtn.addEventListener("click", () => {
+  localPath.value = workspacePath;
+  refreshFiles();
+  refreshCategories();
+});
+
+async function loadPaths() {
+  const data = await api("/api/paths");
+  workspacePath = data.workspace || "";
+  localPath.value = data.default_path || "";
+}
+
 // --- Init ---
-checkKey();
-refreshFiles();
+(async () => {
+  await loadPaths();
+  checkKey();
+  refreshFiles();
+  refreshCategories();
+  refreshProjects();
+  refreshPending();
+  refreshHistory();
+})();

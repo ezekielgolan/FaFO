@@ -36,6 +36,12 @@ def emit_status(reporter: StatusReporter, message: str) -> None:
         reporter(message)
 
 
+def emit_progress(phase: str, done: int, total: int) -> None:
+    """Machine-readable progress for the web UI (opt-in via FAFO_PROGRESS=1)."""
+    if os.environ.get("FAFO_PROGRESS") == "1":
+        print(f"PROGRESS phase={phase} done={done} total={total}", flush=True)
+
+
 def format_bytes(num_bytes: int) -> str:
     value = float(num_bytes)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -117,6 +123,9 @@ AUTOGEN_PATTERNS = [
 CATEGORY_TEMPLATES = {
     "document": "document - {desc}",
     "screenshot": "screenshot of {desc}",
+    "photo_of_transaction": "photo of transaction - {desc}",
+    "photo_of_chat": "photo of chat - {desc}",
+    "photo_of_document": "photo of document - {desc}",
     "photo": "photo of reality - {desc}",
     "schematic": "schematic of {desc}",
     "cartoon": "cartoon of {desc}",
@@ -128,6 +137,9 @@ CATEGORY_TEMPLATES = {
 CATEGORY_PREFIXES = {
     "document": "document - ",
     "screenshot": "screenshot of ",
+    "photo_of_transaction": "photo of transaction - ",
+    "photo_of_chat": "photo of chat - ",
+    "photo_of_document": "photo of document - ",
     "photo": "photo of reality - ",
     "schematic": "schematic of ",
     "cartoon": "cartoon of ",
@@ -139,6 +151,9 @@ CATEGORY_PREFIXES = {
 DEFAULT_DESTS = {
     "document": Path.home() / "Documents",
     "screenshot": Path.home() / "Pictures" / "Screenshots",
+    "photo_of_transaction": Path.home() / "Pictures" / "Screenshots",
+    "photo_of_chat": Path.home() / "Pictures" / "Screenshots",
+    "photo_of_document": Path.home() / "Pictures" / "Photos",
     "photo": Path.home() / "Pictures" / "Photos",
     "schematic": Path.home() / "Pictures" / "Schematics",
     "cartoon": Path.home() / "Pictures" / "Cartoons",
@@ -435,6 +450,9 @@ def classify_image(
                 "enum": [
                     "document",
                     "screenshot",
+                "photo_of_transaction",
+                "photo_of_chat",
+                "photo_of_document",
                 "photo",
                 "schematic",
                 "cartoon",
@@ -451,9 +469,21 @@ def classify_image(
 
     prompt = (
         "Classify the image into one of the categories: document, screenshot, "
-        "photo, schematic, cartoon, media, application, could_not_classify. "
-        "If you choose document/screenshot/photo/schematic/cartoon, provide a short "
-        "description (3-10 words) that will be used in a filename. "
+        "photo_of_transaction, photo_of_document, photo, schematic, cartoon, media, "
+        "application, could_not_classify. "
+        "If the image is a screenshot or photo of a payment or bank transaction — a "
+        "transfer or e-transfer confirmation, payment receipt, deposit, order or "
+        "checkout confirmation showing an amount — choose photo_of_transaction. "
+        "If the image is a screenshot or photo of a chat conversation — messaging, "
+        "text, SMS, WhatsApp or social DM threads — choose photo_of_chat. "
+        "Choose photo_of_document when the picture was taken with a camera and its main "
+        "subject is a paper document — a receipt, letter, form, bill, handwritten page or "
+        "whiteboard — even if the text is readable, because the surroundings (desk, hand, "
+        "background, angle) make it a photograph rather than a scan. Choose document only "
+        "for a flat scan or rendered/exported page with no photographic surroundings, and "
+        "choose photo only when no document is the subject. "
+        "If you choose document/screenshot/photo_of_document/photo/schematic/cartoon, "
+        "provide a short description (3-10 words) that will be used in a filename. "
         "If you choose media, describe what the media is (3-10 words). "
         "If you choose application, describe the app or installer (3-10 words). "
         "If the image is a document and you can recognize the type, use that (e.g., bank statement). "
@@ -788,9 +818,126 @@ def route_destination(path: Path) -> Optional[Path]:
     return DEFAULT_DESTS.get(category)
 
 
-def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool) -> None:
+def load_project_registry(home: Path) -> list[dict]:
+    """Projects registered by the web UI for this home/workspace, if any."""
+    registry = home / ".fafo" / "projects.json"
+    if not registry.is_file():
+        return []
+    try:
+        data = json.loads(registry.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [p for p in data if isinstance(p, dict) and p.get("name")]
+
+
+def pending_matches_path(home: Path) -> Path:
+    return home / ".fafo" / "pending_matches.json"
+
+
+def load_pending_matches(home: Path) -> list[dict]:
+    """Files the organizer left in their category folder because the project match was unclear."""
+    path = pending_matches_path(home)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [p for p in data if isinstance(p, dict) and p.get("path")]
+
+
+def save_pending_matches(home: Path, entries: list[dict]) -> None:
+    path = pending_matches_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entries, indent=2))
+
+
+def classify_project(
+    client: OpenAI,
+    model: str,
+    filename: str,
+    projects: list[dict],
+    reporter: StatusReporter = None,
+) -> dict:
+    """Ask the model which registered project a file belongs to, and how sure it is."""
+    names = [str(p["name"]) for p in projects]
+    schema = {
+        "type": "object",
+        "properties": {
+            "project": {"type": "string", "enum": ["none"] + names},
+            "confidence": {"type": "string", "enum": ["clear", "unsure"]},
+        },
+        "required": ["project", "confidence"],
+        "additionalProperties": False,
+    }
+    listing = "\n".join(
+        f"- {p['name']}: {p.get('note') or 'no description'}" for p in projects
+    )
+    prompt = (
+        "Decide which project this file belongs to, judging by its filename.\n"
+        "Rules:\n"
+        "- Answer with a project name only when the filename clearly refers to that project by name, "
+        "product, client or subject.\n"
+        "- Generic files (notes, receipts, photos, downloads) that match no project name or description "
+        "get none.\n"
+        "- Set confidence to clear only when the filename unambiguously belongs to that project; "
+        "use unsure when it is merely a possibility.\n"
+        "- Prefer none over a weak guess.\n"
+        f"Projects:\n{listing}"
+    )
+
+    emit_status(reporter, f"OpenAI project match started for {filename}")
+    try:
+        response = client.responses.create(
+            model=model,
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": prompt},
+                        {"type": "input_text", "text": filename},
+                    ],
+                }
+            ],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "project_match",
+                    "schema": schema,
+                    "strict": True,
+                }
+            },
+        )
+        match = json.loads(response.output_text)
+    except Exception as exc:
+        emit_status(reporter, f"OpenAI project match failed for {filename}: {exc}")
+        return {"project": None, "confidence": "unsure"}
+
+    choice = match.get("project", "none")
+    confidence = "clear" if match.get("confidence") == "clear" else "unsure"
+    if choice in names:
+        emit_status(reporter, f"Project match for {filename}: {choice} ({confidence})")
+        return {"project": choice, "confidence": confidence}
+    return {"project": None, "confidence": "unsure"}
+
+
+def project_destination(dest: Path, project: str) -> Path:
+    """Move a destination folder inside Projects/<project>/ so the file stays in its tree."""
+    home = Path.home()
+    try:
+        relative = dest.relative_to(home)
+    except ValueError:
+        return dest
+    return home / "Projects" / project / relative
+
+
+def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool) -> Path:
     if path.parent == dest_dir:
-        return
+        return path
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / path.name
     target = ensure_unique_path(target)
@@ -800,13 +947,23 @@ def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool
     except PermissionError:
         if skip_permission_errors:
             print(f"SKIP (permission): {path.name}")
-        else:
-            raise
+            return path
+        raise
+    return target
 
 
 def prune_empty_directories(root: Path, skip_permission_errors: bool) -> None:
     # Walk bottom-up to safely remove empty folders.
-    dirs = [p for p in root.rglob("*") if p.is_dir()]
+    # Project index folders (Projects/ and .fafo/) are left alone, and symlinks are
+    # never removed because rmdir() on a link to a directory fails.
+    skip_names = {"projects", ".fafo"}
+    dirs = [
+        p
+        for p in root.rglob("*")
+        if p.is_dir()
+        and not p.is_symlink()
+        and not any(part.lower() in skip_names for part in p.relative_to(root).parts)
+    ]
     for d in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
         try:
             if not any(d.iterdir()):
@@ -912,7 +1069,9 @@ def build_new_name(stem: str, category: str, description: str) -> str:
 
 def iter_supported_paths(root: Path, recursive: bool, include_application_dirs: bool = False):
     if recursive:
-        skip_dir_names = {".git", ".venv", "node_modules"}
+        # Projects/ holds per-project category trees; .fafo/ holds app metadata.
+        # Both are indexes, so a workspace-wide run must not reorganize them.
+        skip_dir_names = {".git", ".venv", "node_modules", "projects", ".fafo"}
         skip_suffixes = {".app", ".bundle", ".framework", ".pkg"}
         for dirpath, dirnames, filenames in os.walk(root, topdown=True, onerror=lambda _: None):
             # Prune directories we don't want to descend into
@@ -1031,6 +1190,7 @@ def main():
     if is_within(script_dir, root):
         print(f"Skipping script project directory: {script_dir}")
 
+    client: Optional[OpenAI] = None
     if not args.organize_only:
         if not os.getenv("OPENAI_API_KEY"):
             raise SystemExit("OPENAI_API_KEY is not set. Export it and try again.")
@@ -1055,6 +1215,7 @@ def main():
                 skipped += 1
                 continue
             scanned += 1
+            emit_progress("renaming", scanned - 1, total)
             stem = path.stem
             kind = get_file_kind(path)
             try:
@@ -1088,88 +1249,93 @@ def main():
 
             result = {"category": "could_not_classify", "description": ""}
 
-            if kind == "image":
-                emit_status(reporter, f"Preparing image payload for {path.name}")
-                data_url = image_to_data_url(path)
-                if data_url:
-                    result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
-            elif kind == "document":
-                if path.suffix.lower() == ".pdf":
-                    emit_status(reporter, f"Preparing PDF preview and text extraction for {path.name}")
-                    pdf_image = extract_pdf_first_page_image(path)
-                    data_url = bytes_to_data_url(pdf_image[0], pdf_image[1]) if pdf_image else None
-                    text = read_text_file(path)
-                    pdf_info = classify_pdf_document(
-                        client, args.model, args.detail, data_url, text, reporter, path.name
-                    )
-
-                    doc_type = pdf_info.get("doc_type", "could_not_classify")
-                    brand = pdf_info.get("brand", "").strip()
-                    subject = pdf_info.get("subject", "").strip()
-                    doc_date = pdf_info.get("date", "").strip()
-                    if not doc_date:
-                        doc_date = parse_date_from_text(text)
-                    date_suffix = f" - {doc_date}" if doc_date else ""
-
-                    if doc_type == "image":
-                        result = {"category": "photo", "description": (subject or "image-like PDF") + date_suffix}
-                    elif doc_type in {"bill", "statement", "report"}:
-                        brand_label = brand if brand else "Unknown Brand"
-                        base = f"{brand_label} {doc_type}"
-                        if subject:
-                            base = f"{base} {subject}"
-                        result = {"category": "document", "description": base + date_suffix}
-                    elif doc_type == "other":
-                        result = {
-                            "category": "document",
-                            "description": (subject or path.stem.replace("_", " ")) + date_suffix,
-                        }
-                    else:
-                        result = {"category": "document", "description": path.stem.replace("_", " ") + date_suffix}
-                else:
-                    emit_status(reporter, f"Extracting text from {path.name}")
-                    text = read_text_file(path)
-                    if text:
-                        result = classify_text_document(client, args.model, text, reporter, path.name)
-                    else:
-                        result = {"category": "document", "description": path.stem.replace("_", " ")}
-                result["category"] = "document"
-            elif kind == "media":
-                frame = None
-                if path.suffix.lower() in {".mp4", ".mov"}:
-                    emit_status(reporter, f"Extracting preview frame from {path.name}")
-                    frame = extract_video_frame(path)
-                if frame and frame.exists():
-                    data_url = image_to_data_url(frame)
+            try:
+                if kind == "image":
+                    emit_status(reporter, f"Preparing image payload for {path.name}")
+                    data_url = image_to_data_url(path)
                     if data_url:
-                        result = classify_image(
-                            client,
-                            args.model,
-                            args.detail,
-                            data_url,
-                            reporter,
-                            f"video frame for {path.name}",
+                        result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
+                elif kind == "document":
+                    if path.suffix.lower() == ".pdf":
+                        emit_status(reporter, f"Preparing PDF preview and text extraction for {path.name}")
+                        pdf_image = extract_pdf_first_page_image(path)
+                        data_url = bytes_to_data_url(pdf_image[0], pdf_image[1]) if pdf_image else None
+                        text = read_text_file(path)
+                        pdf_info = classify_pdf_document(
+                            client, args.model, args.detail, data_url, text, reporter, path.name
                         )
-                    try:
-                        shutil.rmtree(frame.parent)
-                    except Exception:
-                        pass
-                else:
-                    mime, _ = mimetypes.guess_type(path.name)
-                    if mime and mime.startswith("image/"):
-                        emit_status(reporter, f"Preparing media-image payload for {path.name}")
-                        data_url = image_to_data_url(path)
+
+                        doc_type = pdf_info.get("doc_type", "could_not_classify")
+                        brand = pdf_info.get("brand", "").strip()
+                        subject = pdf_info.get("subject", "").strip()
+                        doc_date = pdf_info.get("date", "").strip()
+                        if not doc_date:
+                            doc_date = parse_date_from_text(text)
+                        date_suffix = f" - {doc_date}" if doc_date else ""
+
+                        if doc_type == "image":
+                            result = {"category": "photo", "description": (subject or "image-like PDF") + date_suffix}
+                        elif doc_type in {"bill", "statement", "report"}:
+                            brand_label = brand if brand else "Unknown Brand"
+                            base = f"{brand_label} {doc_type}"
+                            if subject:
+                                base = f"{base} {subject}"
+                            result = {"category": "document", "description": base + date_suffix}
+                        elif doc_type == "other":
+                            result = {
+                                "category": "document",
+                                "description": (subject or path.stem.replace("_", " ")) + date_suffix,
+                            }
+                        else:
+                            result = {"category": "document", "description": path.stem.replace("_", " ") + date_suffix}
+                    else:
+                        emit_status(reporter, f"Extracting text from {path.name}")
+                        text = read_text_file(path)
+                        if text:
+                            result = classify_text_document(client, args.model, text, reporter, path.name)
+                        else:
+                            result = {"category": "document", "description": path.stem.replace("_", " ")}
+                    result["category"] = "document"
+                elif kind == "media":
+                    frame = None
+                    if path.suffix.lower() in {".mp4", ".mov"}:
+                        emit_status(reporter, f"Extracting preview frame from {path.name}")
+                        frame = extract_video_frame(path)
+                    if frame and frame.exists():
+                        data_url = image_to_data_url(frame)
                         if data_url:
-                            result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
-                if result.get("category") == "could_not_classify":
-                    result = {"category": "media", "description": path.stem.replace("_", " ")}
-                result["category"] = "media"
-            elif kind == "3d":
-                emit_status(reporter, f"Treating {path.name} as a 3D file")
-                result = {"category": "3d", "description": path.stem.replace("_", " ")}
-            elif kind == "application":
-                result = {"category": "application", "description": path.stem.replace("_", " ")}
-                result["category"] = "application"
+                            result = classify_image(
+                                client,
+                                args.model,
+                                args.detail,
+                                data_url,
+                                reporter,
+                                f"video frame for {path.name}",
+                            )
+                        try:
+                            shutil.rmtree(frame.parent)
+                        except Exception:
+                            pass
+                    else:
+                        mime, _ = mimetypes.guess_type(path.name)
+                        if mime and mime.startswith("image/"):
+                            emit_status(reporter, f"Preparing media-image payload for {path.name}")
+                            data_url = image_to_data_url(path)
+                            if data_url:
+                                result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
+                    if result.get("category") == "could_not_classify":
+                        result = {"category": "media", "description": path.stem.replace("_", " ")}
+                    result["category"] = "media"
+                elif kind == "3d":
+                    emit_status(reporter, f"Treating {path.name} as a 3D file")
+                    result = {"category": "3d", "description": path.stem.replace("_", " ")}
+                elif kind == "application":
+                    result = {"category": "application", "description": path.stem.replace("_", " ")}
+                    result["category"] = "application"
+            except Exception as exc:
+                print(f"SKIP (error): {path.name}: {exc}")
+                skipped += 1
+                continue
 
             category = result.get("category", "could_not_classify")
             description = result.get("description", "")
@@ -1219,18 +1385,56 @@ def main():
 
     if args.organize or args.organize_only:
         emit_status(reporter, f"Starting organize pass in {root}")
+        # Workspace runs first decide which registered project a file belongs in,
+        # so it lands in that project's tree instead of the shared category folder.
+        projects = load_project_registry(Path.home())
+        if projects and client is None and os.getenv("OPENAI_API_KEY"):
+            check_dependencies()
+            client = OpenAI()
+        if projects and client is None:
+            emit_status(reporter, "Project matching skipped: OPENAI_API_KEY is not set")
         organize_total = sum(1 for _ in iter_supported_paths(root, args.recursive, include_application_dirs=True))
         organize_started = time.time()
         organize_scanned = 0
         moved = 0
+        pending_matches = load_pending_matches(Path.home())
+        pending_paths = {str(entry["path"]) for entry in pending_matches}
         for path in iter_supported_paths(root, args.recursive, include_application_dirs=True):
             if is_within(path, script_dir):
                 continue
             organize_scanned += 1
+            emit_progress("organizing", organize_scanned, organize_total)
             dest = route_destination(path)
+            asked_project = None
+            if dest and projects and client is not None:
+                match = classify_project(client, args.model, path.name, projects, reporter)
+                project = match.get("project")
+                if project and match.get("confidence") == "clear":
+                    dest = project_destination(dest, project)
+                elif project:
+                    # Possible but unclear: keep the file in its category folder and
+                    # ask the user instead of moving it into a project on a guess.
+                    asked_project = project
+                    emit_status(reporter, f"Needs review: {path.name} may belong to {project}")
             if dest:
-                emit_status(reporter, f"Moving {path.name} to {dest}")
-                move_to_destination(path, dest, skip_permission_errors=not args.no_skip_permission_errors)
+                if args.dry_run:
+                    print(f"DRY-RUN: {path.name} -> {dest}")
+                    if asked_project:
+                        print(f"NEEDS REVIEW: {path.name} (suggested project: {asked_project})")
+                else:
+                    emit_status(reporter, f"Moving {path.name} to {dest}")
+                    final_path = move_to_destination(
+                        path, dest, skip_permission_errors=not args.no_skip_permission_errors
+                    )
+                    if asked_project and str(final_path) not in pending_paths:
+                        pending_matches.append(
+                            {
+                                "path": str(final_path),
+                                "name": final_path.name,
+                                "project": asked_project,
+                            }
+                        )
+                        pending_paths.add(str(final_path))
                 moved += 1
             if (organize_scanned % 12) == 0:
                 print_phase_progress(
@@ -1246,7 +1450,10 @@ def main():
             organize_total,
             organize_started,
             moved=moved,
+            needs_review=len(pending_matches),
         )
+        if not args.dry_run:
+            save_pending_matches(Path.home(), pending_matches)
 
     if args.prune_empty_dirs:
         if not is_within(script_dir, root):

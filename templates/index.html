@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Files &amp; Folders Organizer</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -22,11 +24,28 @@
     <!-- Upload & actions -->
     <section class="card">
       <div class="card-title">Workspace</div>
+      <div class="local-path">
+        <div class="local-path-head">
+          <span class="local-path-title">Organize folder</span>
+          <span class="local-path-badge">default</span>
+        </div>
+        <div class="local-path-row">
+          <input type="text" id="localPath" placeholder="/Users/you/Downloads" spellcheck="false" autocomplete="off">
+          <button class="btn btn-secondary btn-small" id="useWorkspaceBtn">Use upload workspace</button>
+        </div>
+        <p class="local-path-hint">Runs directly in this folder — no upload needed. With <b>Organize</b> on, files move into your Documents, Pictures and Movies folders.</p>
+      </div>
       <div class="upload-zone" id="dropZone">
         <div class="upload-icon">📁</div>
         <p>Drag &amp; drop files or a folder here, or <span class="upload-link" id="browseFiles">browse files</span> · <span class="upload-link" id="browseFolder">choose a folder</span></p>
         <input type="file" id="fileInput" multiple class="picker-input">
         <input type="file" id="folderInput" webkitdirectory directory multiple class="picker-input">
+      </div>
+      <div class="upload-target">
+        <label for="uploadTarget">Add files to</label>
+        <select id="uploadTarget">
+          <option value="">Workspace root</option>
+        </select>
       </div>
       <div class="action-row">
         <button class="btn btn-secondary" id="sampleBtn">Load Sample Files</button>
@@ -34,11 +53,60 @@
       </div>
     </section>
 
+    <!-- Projects -->
+    <section class="card">
+      <div class="card-title">Projects <span class="file-count" id="projectSummary"></span></div>
+      <p class="card-hint">Each project keeps its own Documents, Pictures and Movies folders. Those folders are linked from the main category folders, so a file can be found either way.</p>
+      <div class="project-grid" id="projectGrid">
+        <div class="empty-state">No projects yet.</div>
+      </div>
+      <div class="project-add">
+        <input type="text" id="projectName" placeholder="New project name" maxlength="80">
+        <button class="btn btn-secondary btn-small" id="addProjectBtn">Add project</button>
+      </div>
+      <div class="suggest-row" id="suggestRow"></div>
+    </section>
+
+    <!-- Needs review: files the organizer did not confidently place in a project -->
+    <section class="card" id="reviewCard" hidden>
+      <div class="card-title">Needs Review <span class="file-count" id="reviewCount"></span></div>
+      <p class="card-hint">These files looked like they might belong to a project, but not clearly enough to move them on a guess. Pick a project or keep them in their category folder.</p>
+      <div class="review-list" id="reviewList"></div>
+    </section>
+
+    <!-- Run (quick options mirror the Options card below) -->
+    <section class="card">
+      <div class="run-row run-row-top">
+        <button class="btn btn-primary btn-run" id="runBtnTop">▶ Run Organizer</button>
+        <button class="btn btn-secondary btn-control" data-control="pause" disabled>⏸ Pause</button>
+        <button class="btn btn-secondary btn-control" data-control="stop" disabled>⏹ Stop</button>
+        <span class="run-status" data-state="idle">
+          <span class="status-dot"></span><span class="run-status-text">Idle</span>
+        </span>
+      </div>
+      <div class="progress" data-state="idle" data-determinate="false"><div class="progress-fill"></div></div>
+      <div class="progress-count"></div>
+      <div class="options-grid options-mirror" id="optionsMirror"></div>
+    </section>
+
     <!-- File list -->
     <section class="card">
-      <div class="card-title">Files <span class="file-count" id="fileCount">(0)</span></div>
+      <div class="card-title">Files <span class="file-count" id="fileCount">(0)</span> <span class="file-count file-root" id="fileRoot"></span></div>
       <div class="file-list" id="fileList">
         <div class="empty-state">No files in workspace. Upload some or load samples.</div>
+      </div>
+    </section>
+
+    <!-- Categorize -->
+    <section class="card">
+      <div class="card-title">Categorize <span class="file-count" id="categorySummary"></span></div>
+      <p class="card-hint">Sort files into Documents, Pictures, Movies and more by what they are.</p>
+      <div class="action-row">
+        <button class="btn btn-primary" id="categorizeBtn">Categorize files</button>
+        <button class="btn btn-secondary" id="previewCategorizeBtn">Preview only</button>
+      </div>
+      <div class="category-grid" id="categoryGrid">
+        <div class="empty-state">No files yet. Upload some or load samples.</div>
       </div>
     </section>
 
@@ -71,6 +139,10 @@
           <span>Prune Empty Dirs</span>
         </label>
         <label class="option">
+          <input type="checkbox" id="dedupe">
+          <span>Dedupe <small>(delete duplicates)</small></span>
+        </label>
+        <label class="option">
           <input type="checkbox" id="trace">
           <span>Trace <small>(verbose status)</small></span>
         </label>
@@ -85,10 +157,14 @@
       </div>
       <div class="run-row">
         <button class="btn btn-primary btn-run" id="runBtn">▶ Run Organizer</button>
-        <span class="run-status" id="runStatus" data-state="idle">
-          <span class="status-dot"></span><span id="runStatusText">Idle</span>
+        <button class="btn btn-secondary btn-control" data-control="pause" disabled>⏸ Pause</button>
+        <button class="btn btn-secondary btn-control" data-control="stop" disabled>⏹ Stop</button>
+        <span class="run-status" data-state="idle">
+          <span class="status-dot"></span><span class="run-status-text">Idle</span>
         </span>
       </div>
+      <div class="progress" data-state="idle" data-determinate="false"><div class="progress-fill"></div></div>
+      <div class="progress-count"></div>
     </section>
 
     <!-- Output -->
@@ -99,6 +175,14 @@
       </div>
       <div class="terminal" id="terminal">
         <div class="terminal-placeholder">Run the organizer to see output here.</div>
+      </div>
+    </section>
+
+    <!-- History -->
+    <section class="card">
+      <div class="card-title">Run History</div>
+      <div class="history-list" id="historyList">
+        <div class="empty-state">No runs yet.</div>
       </div>
     </section>
   </main>
