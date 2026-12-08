@@ -499,7 +499,8 @@ async function runOrganizer(overrides = {}) {
     refreshFiles();
     refreshCategories();
     refreshProjects();
-    setRunStatus("done", "Finished in " + elapsed());
+    if (res.exit_code) setRunStatus("error", "Stopped with errors after " + elapsed());
+    else setRunStatus("done", "Finished in " + elapsed());
   } catch (err) {
     setOutput("Error: " + err.message);
     setRunStatus("error", "Failed after " + elapsed());

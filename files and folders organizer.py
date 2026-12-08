@@ -1099,88 +1099,93 @@ def main():
 
             result = {"category": "could_not_classify", "description": ""}
 
-            if kind == "image":
-                emit_status(reporter, f"Preparing image payload for {path.name}")
-                data_url = image_to_data_url(path)
-                if data_url:
-                    result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
-            elif kind == "document":
-                if path.suffix.lower() == ".pdf":
-                    emit_status(reporter, f"Preparing PDF preview and text extraction for {path.name}")
-                    pdf_image = extract_pdf_first_page_image(path)
-                    data_url = bytes_to_data_url(pdf_image[0], pdf_image[1]) if pdf_image else None
-                    text = read_text_file(path)
-                    pdf_info = classify_pdf_document(
-                        client, args.model, args.detail, data_url, text, reporter, path.name
-                    )
-
-                    doc_type = pdf_info.get("doc_type", "could_not_classify")
-                    brand = pdf_info.get("brand", "").strip()
-                    subject = pdf_info.get("subject", "").strip()
-                    doc_date = pdf_info.get("date", "").strip()
-                    if not doc_date:
-                        doc_date = parse_date_from_text(text)
-                    date_suffix = f" - {doc_date}" if doc_date else ""
-
-                    if doc_type == "image":
-                        result = {"category": "photo", "description": (subject or "image-like PDF") + date_suffix}
-                    elif doc_type in {"bill", "statement", "report"}:
-                        brand_label = brand if brand else "Unknown Brand"
-                        base = f"{brand_label} {doc_type}"
-                        if subject:
-                            base = f"{base} {subject}"
-                        result = {"category": "document", "description": base + date_suffix}
-                    elif doc_type == "other":
-                        result = {
-                            "category": "document",
-                            "description": (subject or path.stem.replace("_", " ")) + date_suffix,
-                        }
-                    else:
-                        result = {"category": "document", "description": path.stem.replace("_", " ") + date_suffix}
-                else:
-                    emit_status(reporter, f"Extracting text from {path.name}")
-                    text = read_text_file(path)
-                    if text:
-                        result = classify_text_document(client, args.model, text, reporter, path.name)
-                    else:
-                        result = {"category": "document", "description": path.stem.replace("_", " ")}
-                result["category"] = "document"
-            elif kind == "media":
-                frame = None
-                if path.suffix.lower() in {".mp4", ".mov"}:
-                    emit_status(reporter, f"Extracting preview frame from {path.name}")
-                    frame = extract_video_frame(path)
-                if frame and frame.exists():
-                    data_url = image_to_data_url(frame)
+            try:
+                if kind == "image":
+                    emit_status(reporter, f"Preparing image payload for {path.name}")
+                    data_url = image_to_data_url(path)
                     if data_url:
-                        result = classify_image(
-                            client,
-                            args.model,
-                            args.detail,
-                            data_url,
-                            reporter,
-                            f"video frame for {path.name}",
+                        result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
+                elif kind == "document":
+                    if path.suffix.lower() == ".pdf":
+                        emit_status(reporter, f"Preparing PDF preview and text extraction for {path.name}")
+                        pdf_image = extract_pdf_first_page_image(path)
+                        data_url = bytes_to_data_url(pdf_image[0], pdf_image[1]) if pdf_image else None
+                        text = read_text_file(path)
+                        pdf_info = classify_pdf_document(
+                            client, args.model, args.detail, data_url, text, reporter, path.name
                         )
-                    try:
-                        shutil.rmtree(frame.parent)
-                    except Exception:
-                        pass
-                else:
-                    mime, _ = mimetypes.guess_type(path.name)
-                    if mime and mime.startswith("image/"):
-                        emit_status(reporter, f"Preparing media-image payload for {path.name}")
-                        data_url = image_to_data_url(path)
+
+                        doc_type = pdf_info.get("doc_type", "could_not_classify")
+                        brand = pdf_info.get("brand", "").strip()
+                        subject = pdf_info.get("subject", "").strip()
+                        doc_date = pdf_info.get("date", "").strip()
+                        if not doc_date:
+                            doc_date = parse_date_from_text(text)
+                        date_suffix = f" - {doc_date}" if doc_date else ""
+
+                        if doc_type == "image":
+                            result = {"category": "photo", "description": (subject or "image-like PDF") + date_suffix}
+                        elif doc_type in {"bill", "statement", "report"}:
+                            brand_label = brand if brand else "Unknown Brand"
+                            base = f"{brand_label} {doc_type}"
+                            if subject:
+                                base = f"{base} {subject}"
+                            result = {"category": "document", "description": base + date_suffix}
+                        elif doc_type == "other":
+                            result = {
+                                "category": "document",
+                                "description": (subject or path.stem.replace("_", " ")) + date_suffix,
+                            }
+                        else:
+                            result = {"category": "document", "description": path.stem.replace("_", " ") + date_suffix}
+                    else:
+                        emit_status(reporter, f"Extracting text from {path.name}")
+                        text = read_text_file(path)
+                        if text:
+                            result = classify_text_document(client, args.model, text, reporter, path.name)
+                        else:
+                            result = {"category": "document", "description": path.stem.replace("_", " ")}
+                    result["category"] = "document"
+                elif kind == "media":
+                    frame = None
+                    if path.suffix.lower() in {".mp4", ".mov"}:
+                        emit_status(reporter, f"Extracting preview frame from {path.name}")
+                        frame = extract_video_frame(path)
+                    if frame and frame.exists():
+                        data_url = image_to_data_url(frame)
                         if data_url:
-                            result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
-                if result.get("category") == "could_not_classify":
-                    result = {"category": "media", "description": path.stem.replace("_", " ")}
-                result["category"] = "media"
-            elif kind == "3d":
-                emit_status(reporter, f"Treating {path.name} as a 3D file")
-                result = {"category": "3d", "description": path.stem.replace("_", " ")}
-            elif kind == "application":
-                result = {"category": "application", "description": path.stem.replace("_", " ")}
-                result["category"] = "application"
+                            result = classify_image(
+                                client,
+                                args.model,
+                                args.detail,
+                                data_url,
+                                reporter,
+                                f"video frame for {path.name}",
+                            )
+                        try:
+                            shutil.rmtree(frame.parent)
+                        except Exception:
+                            pass
+                    else:
+                        mime, _ = mimetypes.guess_type(path.name)
+                        if mime and mime.startswith("image/"):
+                            emit_status(reporter, f"Preparing media-image payload for {path.name}")
+                            data_url = image_to_data_url(path)
+                            if data_url:
+                                result = classify_image(client, args.model, args.detail, data_url, reporter, path.name)
+                    if result.get("category") == "could_not_classify":
+                        result = {"category": "media", "description": path.stem.replace("_", " ")}
+                    result["category"] = "media"
+                elif kind == "3d":
+                    emit_status(reporter, f"Treating {path.name} as a 3D file")
+                    result = {"category": "3d", "description": path.stem.replace("_", " ")}
+                elif kind == "application":
+                    result = {"category": "application", "description": path.stem.replace("_", " ")}
+                    result["category"] = "application"
+            except Exception as exc:
+                print(f"SKIP (error): {path.name}: {exc}")
+                skipped += 1
+                continue
 
             category = result.get("category", "could_not_classify")
             description = result.get("description", "")
