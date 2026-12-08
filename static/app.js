@@ -501,6 +501,7 @@ async function runOrganizer(overrides = {}) {
     organize: $("organize").checked,
     mnemonically_boosted: $("mnemonicallyBoosted").checked,
     prune_empty_dirs: $("pruneEmptyDirs").checked,
+    dedupe: $("dedupe").checked,
     trace: $("trace").checked,
     model: $("model").value,
     ...overrides,

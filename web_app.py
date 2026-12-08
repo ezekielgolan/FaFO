@@ -495,6 +495,9 @@ def run():
         args.append("--mnemonically-boosted")
     if opts.get("prune_empty_dirs"):
         args.append("--prune-empty-dirs")
+    if opts.get("dedupe"):
+        # Dedupe applies unless this is a dry run, which only reports duplicates.
+        args.append("--dedupe" if opts.get("dry_run") else "--dedupe-apply")
     if opts.get("trace"):
         args.append("--trace")
 
