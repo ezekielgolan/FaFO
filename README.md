@@ -48,6 +48,9 @@ carrying the FaFO icon that starts `FaFO Web.command` in Terminal — and reveal
 that app into the Dock and click it there; Ctrl-C in the Terminal window stops the server. Run the
 installer again after moving the repo, since the app points at this folder.
 
+If the app still shows a generic applet icon, set it by hand: right-click `FaFO.app` → Get Info, drag
+`static/app-icon.png` onto the small icon at the top-left of that window, then close it.
+
 `FaFO Web.command` is the Terminal launcher the app opens; you can also run it directly:
 
 ```bash

@@ -32,18 +32,32 @@ osacompile -o "$APP" "$TMP"
 rm -f "$TMP"
 
 # Give the applet the FaFO icon and name.
+PLIST="$APP/Contents/Info.plist"
+PB=/usr/libexec/PlistBuddy
 if [ -f "$ICNS" ]; then
+  cp "$ICNS" "$APP/Contents/Resources/FaFO.icns"
   cp "$ICNS" "$APP/Contents/Resources/applet.icns"
 fi
+
+# An asset catalog, when present, wins over CFBundleIconFile — drop the reference to it.
+"$PB" -c "Delete :CFBundleIconName" "$PLIST" >/dev/null 2>&1 || true
+
 for key in CFBundleName CFBundleDisplayName; do
-  /usr/libexec/PlistBuddy -c "Set :$key FaFO" "$APP/Contents/Info.plist" >/dev/null 2>&1 || true
+  "$PB" -c "Set :$key FaFO" "$PLIST" >/dev/null 2>&1 \
+    || "$PB" -c "Add :$key string FaFO" "$PLIST" >/dev/null 2>&1 || true
 done
-/usr/libexec/PlistBuddy -c "Set :CFBundleIconFile applet" "$APP/Contents/Info.plist" >/dev/null 2>&1 || true
+"$PB" -c "Set :CFBundleIconFile FaFO.icns" "$PLIST" >/dev/null 2>&1 \
+  || "$PB" -c "Add :CFBundleIconFile string FaFO.icns" "$PLIST" >/dev/null 2>&1 || true
 
 # Ad-hoc signature so macOS runs it without complaints, then refresh the icon caches.
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 touch "$APP"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" >/dev/null 2>&1 || true
 killall Dock >/dev/null 2>&1 || true
+
+if ! "$PB" -c "Print :CFBundleIconFile" "$PLIST" 2>/dev/null | grep -qi icns; then
+  echo "Warning: could not point the app at FaFO.icns — set it by hand (see README)."
+fi
 
 echo "Built $APP"
 echo "Drag it from the Finder window into the Dock."
