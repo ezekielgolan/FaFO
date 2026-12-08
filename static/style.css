@@ -145,6 +145,44 @@ body {
   border-radius: 10px;
 }
 
+/* Run progress */
+.progress {
+  height: 6px;
+  margin-top: .75rem;
+  border-radius: 999px;
+  background: #eef0f4;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+.progress[data-state="running"],
+.progress[data-state="done"],
+.progress[data-state="error"] { opacity: 1; }
+.progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.progress[data-state="running"] .progress-fill {
+  width: 40%;
+  animation: progress-slide 1.1s ease-in-out infinite;
+}
+.progress[data-state="done"] .progress-fill {
+  width: 100%;
+  background: #22c55e;
+  transition: width .4s ease;
+}
+.progress[data-state="error"] .progress-fill {
+  width: 100%;
+  background: var(--danger);
+  transition: width .4s ease;
+}
+@keyframes progress-slide {
+  0% { margin-left: -40%; }
+  100% { margin-left: 100%; }
+}
+
 /* Run status */
 .run-status {
   display: inline-flex;

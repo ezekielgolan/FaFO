@@ -410,10 +410,25 @@ $("clearOutput").addEventListener("click", () => {
 // --- Run status ---
 const runStatuses = document.querySelectorAll(".run-status");
 const runStatusTexts = document.querySelectorAll(".run-status-text");
+const progressBars = document.querySelectorAll(".progress");
+let progressReset;
+
+// The organizer reports only when it finishes, so the bar shows that work is
+// under way, then fills on completion (green) or failure (red) and hides again.
+function setProgress(state) {
+  clearTimeout(progressReset);
+  for (const el of progressBars) el.dataset.state = state;
+  if (state === "done" || state === "error") {
+    progressReset = setTimeout(() => {
+      for (const el of progressBars) el.dataset.state = "idle";
+    }, 1600);
+  }
+}
 
 function setRunStatus(state, text) {
   for (const el of runStatuses) el.dataset.state = state;
   for (const el of runStatusTexts) el.textContent = text;
+  setProgress(state);
 }
 
 // --- Run ---
