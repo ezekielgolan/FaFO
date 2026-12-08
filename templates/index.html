@@ -67,6 +67,17 @@
       <div class="suggest-row" id="suggestRow"></div>
     </section>
 
+    <!-- Run -->
+    <div class="run-standalone">
+      <div class="run-row run-row-top">
+        <button class="btn btn-primary btn-run" id="runBtnTop">▶ Run Organizer</button>
+        <span class="run-status" data-state="idle">
+          <span class="status-dot"></span><span class="run-status-text">Idle</span>
+        </span>
+      </div>
+      <div class="progress" data-state="idle"><div class="progress-fill"></div></div>
+    </div>
+
     <!-- File list -->
     <section class="card">
       <div class="card-title">Files <span class="file-count" id="fileCount">(0)</span> <span class="file-count file-root" id="fileRoot"></span></div>
@@ -91,13 +102,6 @@
     <!-- Options -->
     <section class="card">
       <div class="card-title">Options</div>
-      <div class="run-row run-row-top">
-        <button class="btn btn-primary btn-run" id="runBtnTop">▶ Run Organizer</button>
-        <span class="run-status" data-state="idle">
-          <span class="status-dot"></span><span class="run-status-text">Idle</span>
-        </span>
-      </div>
-      <div class="progress" data-state="idle"><div class="progress-fill"></div></div>
       <div class="options-grid">
         <label class="option">
           <input type="checkbox" id="dryRun" checked>
