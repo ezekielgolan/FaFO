@@ -124,6 +124,7 @@ CATEGORY_TEMPLATES = {
     "document": "document - {desc}",
     "screenshot": "screenshot of {desc}",
     "photo_of_transaction": "photo of transaction - {desc}",
+    "photo_of_chat": "photo of chat - {desc}",
     "photo_of_document": "photo of document - {desc}",
     "photo": "photo of reality - {desc}",
     "schematic": "schematic of {desc}",
@@ -137,6 +138,7 @@ CATEGORY_PREFIXES = {
     "document": "document - ",
     "screenshot": "screenshot of ",
     "photo_of_transaction": "photo of transaction - ",
+    "photo_of_chat": "photo of chat - ",
     "photo_of_document": "photo of document - ",
     "photo": "photo of reality - ",
     "schematic": "schematic of ",
@@ -150,6 +152,7 @@ DEFAULT_DESTS = {
     "document": Path.home() / "Documents",
     "screenshot": Path.home() / "Pictures" / "Screenshots",
     "photo_of_transaction": Path.home() / "Pictures" / "Screenshots",
+    "photo_of_chat": Path.home() / "Pictures" / "Screenshots",
     "photo_of_document": Path.home() / "Pictures" / "Photos",
     "photo": Path.home() / "Pictures" / "Photos",
     "schematic": Path.home() / "Pictures" / "Schematics",
@@ -448,6 +451,7 @@ def classify_image(
                     "document",
                     "screenshot",
                 "photo_of_transaction",
+                "photo_of_chat",
                 "photo_of_document",
                 "photo",
                 "schematic",
@@ -470,6 +474,8 @@ def classify_image(
         "If the image is a screenshot or photo of a payment or bank transaction — a "
         "transfer or e-transfer confirmation, payment receipt, deposit, order or "
         "checkout confirmation showing an amount — choose photo_of_transaction. "
+        "If the image is a screenshot or photo of a chat conversation — messaging, "
+        "text, SMS, WhatsApp or social DM threads — choose photo_of_chat. "
         "Choose photo_of_document when the picture was taken with a camera and its main "
         "subject is a paper document — a receipt, letter, form, bill, handwritten page or "
         "whiteboard — even if the text is readable, because the surroundings (desk, hand, "
