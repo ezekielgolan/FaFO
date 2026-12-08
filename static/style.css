@@ -237,6 +237,7 @@ body {
   grid-template-columns: 1fr 1fr;
   gap: .75rem;
 }
+.options-mirror { margin-top: 1rem; }
 .option {
   display: flex;
   align-items: center;

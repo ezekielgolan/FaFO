@@ -431,6 +431,39 @@ function setRunStatus(state, text) {
   setProgress(state);
 }
 
+// --- Options mirror ---
+// The quick controls under the top Run button are a live copy of the Options
+// card: both stay in step, and the real controls (with ids) are the source.
+function buildOptionsMirror() {
+  const source = document.querySelector(".options-grid:not(.options-mirror)");
+  const mirror = $("optionsMirror");
+  if (!source || !mirror) return;
+
+  for (const label of source.querySelectorAll(".option")) {
+    const clone = label.cloneNode(true);
+    for (const el of clone.querySelectorAll("[id]")) el.removeAttribute("id");
+    mirror.appendChild(clone);
+  }
+
+  const controls = (root) => [...root.querySelectorAll("input, select")];
+  const copy = (from, to) => {
+    if (from.type === "checkbox") to.checked = from.checked;
+    else to.value = from.value;
+  };
+
+  const mirrored = controls(mirror);
+  controls(source).forEach((real, i) => {
+    const twin = mirrored[i];
+    copy(real, twin);
+    real.addEventListener("change", () => copy(real, twin));
+    twin.addEventListener("change", () => {
+      copy(twin, real);
+      copy(real, twin);
+    });
+  });
+}
+buildOptionsMirror();
+
 // --- Run ---
 function setBusy(busy) {
   for (const btn of [...runBtns, categorizeBtn, previewCategorizeBtn]) btn.disabled = busy;
