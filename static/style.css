@@ -586,6 +586,14 @@ body {
   font-size: .8rem;
   overflow-wrap: anywhere;
 }
+.history-outcome {
+  color: var(--accent);
+  background: var(--accent-light);
+  border-radius: 999px;
+  padding: .1rem .55rem;
+  font-size: .72rem;
+  white-space: nowrap;
+}
 .history-exit { font-size: .75rem; font-weight: 600; color: #15803d; white-space: nowrap; }
 .history-exit.bad { color: #b91c1c; }
 .history-output {

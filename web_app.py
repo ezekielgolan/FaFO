@@ -571,6 +571,27 @@ def _load_history(limit: int = HISTORY_LIMIT) -> list[dict]:
     return records[-limit:]
 
 
+# Short outcome summary stored with each run, so the History view can show what a
+# run did without opening its full output.
+_OUTCOME_PREFIXES = {
+    "RENAMED: ": "renamed",
+    "MOVED: ": "moved",
+    "DRY-RUN: ": "planned",
+    "NEEDS REVIEW: ": "needs_review",
+    "DELETED DUPLICATE: ": "duplicates",
+}
+
+
+def _run_outcome(lines: list[str]) -> dict:
+    counts = {key: 0 for key in _OUTCOME_PREFIXES.values()}
+    for line in lines:
+        for prefix, key in _OUTCOME_PREFIXES.items():
+            if line.startswith(prefix):
+                counts[key] += 1
+                break
+    return counts
+
+
 def _append_history(record: dict) -> None:
     try:
         HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -737,6 +758,7 @@ def run():
                 "flags": [a for a in args[2:] if a.startswith("-") and a != "--model"],
                 "model": model,
                 "exit_code": exit_code,
+                "outcome": _run_outcome(lines),
                 "output": "".join(lines)[-HISTORY_OUTPUT_CHARS:],
             }
         )

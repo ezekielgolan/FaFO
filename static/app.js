@@ -654,13 +654,26 @@ function historyFlags(rec) {
   return parts.length ? parts.join(" · ") : "default options";
 }
 
+function historyOutcome(rec) {
+  const o = rec.outcome || {};
+  const parts = [];
+  if (o.renamed) parts.push(`${o.renamed} renamed`);
+  if (o.moved) parts.push(`${o.moved} moved`);
+  if (o.planned) parts.push(`${o.planned} planned`);
+  if (o.needs_review) parts.push(`${o.needs_review} needs review`);
+  if (o.duplicates) parts.push(`${o.duplicates} duplicates deleted`);
+  return parts.join(" · ");
+}
+
 function historyRow(rec) {
   const when = new Date(rec.started * 1000).toLocaleString();
   const result = rec.exit_code ? `exit ${rec.exit_code}` : "ok";
+  const outcome = historyOutcome(rec);
   return `<details class="history-item" data-id="${esc(rec.id)}">
     <summary>
       <span class="history-when">${esc(when)}</span>
       <span class="history-meta">${esc(rec.root)} — ${esc(historyFlags(rec))}</span>
+      ${outcome ? `<span class="history-outcome">${esc(outcome)}</span>` : ""}
       <span class="history-exit ${rec.exit_code ? "bad" : "ok"}">${esc(result)} · ${esc(String(rec.seconds))}s</span>
     </summary>
     <pre class="history-output">Loading…</pre>
