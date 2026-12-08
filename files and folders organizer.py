@@ -794,6 +794,92 @@ def route_destination(path: Path) -> Optional[Path]:
     return DEFAULT_DESTS.get(category)
 
 
+def load_project_registry(home: Path) -> list[dict]:
+    """Projects registered by the web UI for this home/workspace, if any."""
+    registry = home / ".fafo" / "projects.json"
+    if not registry.is_file():
+        return []
+    try:
+        data = json.loads(registry.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [p for p in data if isinstance(p, dict) and p.get("name")]
+
+
+def classify_project(
+    client: OpenAI,
+    model: str,
+    filename: str,
+    projects: list[dict],
+    reporter: StatusReporter = None,
+) -> Optional[str]:
+    """Ask the model which registered project a file belongs to (None when unsure)."""
+    names = [str(p["name"]) for p in projects]
+    schema = {
+        "type": "object",
+        "properties": {"project": {"type": "string", "enum": ["none"] + names}},
+        "required": ["project"],
+        "additionalProperties": False,
+    }
+    listing = "\n".join(
+        f"- {p['name']}: {p.get('note') or 'no description'}" for p in projects
+    )
+    prompt = (
+        "Decide which project this file belongs to, judging by its filename.\n"
+        "Rules:\n"
+        "- Answer with a project name only when the filename clearly refers to that project by name, "
+        "product, client or subject.\n"
+        "- Generic files (notes, receipts, photos, downloads) that match no project name or description "
+        "get none.\n"
+        "- Prefer none over a weak guess.\n"
+        f"Projects:\n{listing}"
+    )
+
+    emit_status(reporter, f"OpenAI project match started for {filename}")
+    try:
+        response = client.responses.create(
+            model=model,
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": prompt},
+                        {"type": "input_text", "text": filename},
+                    ],
+                }
+            ],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "project_match",
+                    "schema": schema,
+                    "strict": True,
+                }
+            },
+        )
+        choice = json.loads(response.output_text).get("project", "none")
+    except Exception as exc:
+        emit_status(reporter, f"OpenAI project match failed for {filename}: {exc}")
+        return None
+
+    if choice in names:
+        emit_status(reporter, f"Project match for {filename}: {choice}")
+        return choice
+    return None
+
+
+def project_destination(dest: Path, project: str) -> Path:
+    """Move a destination folder inside Projects/<project>/ so the file stays in its tree."""
+    home = Path.home()
+    try:
+        relative = dest.relative_to(home)
+    except ValueError:
+        return dest
+    return home / "Projects" / project / relative
+
+
 def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool) -> None:
     if path.parent == dest_dir:
         return
@@ -1048,6 +1134,7 @@ def main():
     if is_within(script_dir, root):
         print(f"Skipping script project directory: {script_dir}")
 
+    client: Optional[OpenAI] = None
     if not args.organize_only:
         if not os.getenv("OPENAI_API_KEY"):
             raise SystemExit("OPENAI_API_KEY is not set. Export it and try again.")
@@ -1242,6 +1329,14 @@ def main():
 
     if args.organize or args.organize_only:
         emit_status(reporter, f"Starting organize pass in {root}")
+        # Workspace runs first decide which registered project a file belongs in,
+        # so it lands in that project's tree instead of the shared category folder.
+        projects = load_project_registry(Path.home())
+        if projects and client is None and os.getenv("OPENAI_API_KEY"):
+            check_dependencies()
+            client = OpenAI()
+        if projects and client is None:
+            emit_status(reporter, "Project matching skipped: OPENAI_API_KEY is not set")
         organize_total = sum(1 for _ in iter_supported_paths(root, args.recursive, include_application_dirs=True))
         organize_started = time.time()
         organize_scanned = 0
@@ -1252,6 +1347,10 @@ def main():
             organize_scanned += 1
             emit_progress("organizing", organize_scanned, organize_total)
             dest = route_destination(path)
+            if dest and projects and client is not None:
+                project = classify_project(client, args.model, path.name, projects, reporter)
+                if project:
+                    dest = project_destination(dest, project)
             if dest:
                 if args.dry_run:
                     print(f"DRY-RUN: {path.name} -> {dest}")
