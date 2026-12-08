@@ -549,10 +549,44 @@ for (const btn of stopBtns) btn.addEventListener("click", stopRun);
 // --- Options mirror ---
 // The quick controls under the top Run button are a live copy of the Options
 // card: both stay in step, and the real controls (with ids) are the source.
+// Choices are remembered across page reloads so a refresh cannot silently
+// put a run back on its defaults (Dry Run starts checked).
+const OPTION_STORE = "fafo.options";
+
 function buildOptionsMirror() {
   const source = document.querySelector(".options-grid:not(.options-mirror)");
   const mirror = $("optionsMirror");
   if (!source || !mirror) return;
+
+  const controls = (root) => [...root.querySelectorAll("input, select")];
+  const copy = (from, to) => {
+    if (from.type === "checkbox") to.checked = from.checked;
+    else to.value = from.value;
+  };
+  const save = () => {
+    const data = {};
+    for (const el of controls(source)) {
+      if (!el.id) continue;
+      data[el.id] = el.type === "checkbox" ? el.checked : el.value;
+    }
+    try {
+      localStorage.setItem(OPTION_STORE, JSON.stringify(data));
+    } catch (err) {
+      /* storage unavailable: keep the in-page choices */
+    }
+  };
+
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(OPTION_STORE) || "{}");
+  } catch (err) {
+    saved = {};
+  }
+  for (const el of controls(source)) {
+    if (!el.id || !(el.id in saved)) continue;
+    if (el.type === "checkbox") el.checked = !!saved[el.id];
+    else el.value = saved[el.id];
+  }
 
   for (const label of source.querySelectorAll(".option")) {
     const clone = label.cloneNode(true);
@@ -560,20 +594,18 @@ function buildOptionsMirror() {
     mirror.appendChild(clone);
   }
 
-  const controls = (root) => [...root.querySelectorAll("input, select")];
-  const copy = (from, to) => {
-    if (from.type === "checkbox") to.checked = from.checked;
-    else to.value = from.value;
-  };
-
   const mirrored = controls(mirror);
   controls(source).forEach((real, i) => {
     const twin = mirrored[i];
     copy(real, twin);
-    real.addEventListener("change", () => copy(real, twin));
+    real.addEventListener("change", () => {
+      copy(real, twin);
+      save();
+    });
     twin.addEventListener("change", () => {
       copy(twin, real);
       copy(real, twin);
+      save();
     });
   });
 }
