@@ -654,13 +654,9 @@ def run():
             _RUN_PROC = proc
         reader = threading.Thread(target=read_output, args=(proc.stdout,), daemon=True)
         reader.start()
-        try:
-            proc.wait(timeout=300)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            reader.join(5)
-            exit_code = 124
-            return jsonify({"output": "Process timed out after 300 seconds.", "exit_code": 124})
+        # No fixed time limit: real folders can take many minutes. The run ends
+        # when the organizer finishes or the user stops it from the UI.
+        proc.wait()
         reader.join(5)
         exit_code = proc.returncode
         return jsonify({"output": "".join(lines), "exit_code": proc.returncode})
