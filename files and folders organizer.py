@@ -123,6 +123,7 @@ AUTOGEN_PATTERNS = [
 CATEGORY_TEMPLATES = {
     "document": "document - {desc}",
     "screenshot": "screenshot of {desc}",
+    "photo_of_document": "photo of document - {desc}",
     "photo": "photo of reality - {desc}",
     "schematic": "schematic of {desc}",
     "cartoon": "cartoon of {desc}",
@@ -134,6 +135,7 @@ CATEGORY_TEMPLATES = {
 CATEGORY_PREFIXES = {
     "document": "document - ",
     "screenshot": "screenshot of ",
+    "photo_of_document": "photo of document - ",
     "photo": "photo of reality - ",
     "schematic": "schematic of ",
     "cartoon": "cartoon of ",
@@ -145,6 +147,7 @@ CATEGORY_PREFIXES = {
 DEFAULT_DESTS = {
     "document": Path.home() / "Documents",
     "screenshot": Path.home() / "Pictures" / "Screenshots",
+    "photo_of_document": Path.home() / "Pictures" / "Photos",
     "photo": Path.home() / "Pictures" / "Photos",
     "schematic": Path.home() / "Pictures" / "Schematics",
     "cartoon": Path.home() / "Pictures" / "Cartoons",
@@ -441,6 +444,7 @@ def classify_image(
                 "enum": [
                     "document",
                     "screenshot",
+                "photo_of_document",
                 "photo",
                 "schematic",
                 "cartoon",
@@ -457,9 +461,15 @@ def classify_image(
 
     prompt = (
         "Classify the image into one of the categories: document, screenshot, "
-        "photo, schematic, cartoon, media, application, could_not_classify. "
-        "If you choose document/screenshot/photo/schematic/cartoon, provide a short "
-        "description (3-10 words) that will be used in a filename. "
+        "photo_of_document, photo, schematic, cartoon, media, application, could_not_classify. "
+        "Choose photo_of_document when the picture was taken with a camera and its main "
+        "subject is a paper document — a receipt, letter, form, bill, handwritten page or "
+        "whiteboard — even if the text is readable, because the surroundings (desk, hand, "
+        "background, angle) make it a photograph rather than a scan. Choose document only "
+        "for a flat scan or rendered/exported page with no photographic surroundings, and "
+        "choose photo only when no document is the subject. "
+        "If you choose document/screenshot/photo_of_document/photo/schematic/cartoon, "
+        "provide a short description (3-10 words) that will be used in a filename. "
         "If you choose media, describe what the media is (3-10 words). "
         "If you choose application, describe the app or installer (3-10 words). "
         "If the image is a document and you can recognize the type, use that (e.g., bank statement). "
