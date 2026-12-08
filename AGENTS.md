@@ -28,7 +28,7 @@ uploaded filename. Folders can be picked (folder input, `webkitRelativePath`) or
 
 The web UI runs `"files and folders organizer.py"` as a **subprocess** with:
 - `cwd` = the workspace directory (so `Path.cwd()` in the script resolves there)
-- `HOME` = the workspace directory (so `--organize` moves files into subfolders of the workspace, not the container's real home)
+- `HOME` = the folder being organized (workspace, project, or a folder picked via the local path option), so `--organize` moves files into that same folder's `Documents`/`Pictures`/`Movies`, never the container's real home or the workspace
 
 ## Dependencies
 

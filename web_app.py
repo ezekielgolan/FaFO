@@ -699,10 +699,9 @@ def run():
             return jsonify({"output": error, "exit_code": 2}), 400
 
     env = os.environ.copy()
-    # Workspace runs keep destinations inside the workspace; a real local folder
-    # uses the machine's own home, so files land in its Documents/Pictures/Movies.
-    if root == WORKSPACE or WORKSPACE in root.parents:
-        env["HOME"] = str(root)
+    # The run's folder is its home, so files are organized into that same folder:
+    # its own Documents/Pictures/Movies, never the workspace's.
+    env["HOME"] = str(root)
     env["FAFO_PROGRESS"] = "1"
 
     lines: list[str] = []
