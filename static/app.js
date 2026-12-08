@@ -237,6 +237,61 @@ projectGrid.addEventListener("click", async (e) => {
   }
 });
 
+// --- Needs review ---
+// Files whose project match was not clear enough are listed here for a decision.
+const reviewCard = $("reviewCard");
+const reviewList = $("reviewList");
+const reviewCount = $("reviewCount");
+
+function reviewRow(item, projects) {
+  const options = projects
+    .map((name) => `<option value="${esc(name)}"${name === item.project ? " selected" : ""}>📦 ${esc(name)}</option>`)
+    .join("");
+  return `<div class="review-item">
+    <div class="review-file" title="${esc(item.path)}">${esc(item.name)}</div>
+    <div class="review-meta">${item.project ? `Looks like <b>${esc(item.project)}</b>` : "No clear project"}</div>
+    <div class="review-actions">
+      <select aria-label="Project for ${esc(item.name)}">
+        <option value="">Keep in category folder</option>
+        ${options}
+      </select>
+      <button class="btn btn-small btn-primary" data-review-apply="${esc(item.path)}">Apply</button>
+    </div>
+  </div>`;
+}
+
+async function refreshPending() {
+  try {
+    const data = await api("/api/pending");
+    const items = data.items || [];
+    reviewCard.hidden = !items.length;
+    reviewCount.textContent = items.length ? `(${items.length})` : "";
+    reviewList.innerHTML = items.length
+      ? items.map((item) => reviewRow(item, data.projects || [])).join("")
+      : "";
+  } catch (err) {
+    reviewCard.hidden = true;
+  }
+}
+
+reviewList.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-review-apply]");
+  if (!btn) return;
+  const select = btn.closest(".review-item").querySelector("select");
+  btn.disabled = true;
+  try {
+    await api("/api/pending/resolve", "POST", {
+      path: btn.dataset.reviewApply,
+      project: select ? select.value : "",
+    });
+  } finally {
+    refreshPending();
+    refreshFiles();
+    refreshProjects();
+    refreshCategories();
+  }
+});
+
 // --- Upload ---
 // Uploads [{ file, path }] pairs, where path is relative to the chosen folder.
 async function uploadEntries(entries) {
@@ -571,6 +626,7 @@ async function runOrganizer(overrides = {}) {
     refreshFiles();
     refreshCategories();
     refreshProjects();
+    refreshPending();
     refreshHistory();
     if (stoppedByUser) setRunStatus("stopped", "Stopped after " + elapsed());
     else if (res.exit_code) setRunStatus("error", "Stopped with errors after " + elapsed());
@@ -678,5 +734,6 @@ async function loadPaths() {
   refreshFiles();
   refreshCategories();
   refreshProjects();
+  refreshPending();
   refreshHistory();
 })();

@@ -440,6 +440,70 @@ def delete_project():
     return jsonify(_projects_payload())
 
 
+# Files the organizer could not confidently place in a project are left in their
+# category folder and listed in .fafo/pending_matches.json so the user can decide.
+PENDING_FILE = META_DIR / "pending_matches.json"
+
+
+def _load_pending() -> list[dict]:
+    if not PENDING_FILE.exists():
+        return []
+    try:
+        data = json.loads(PENDING_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    items = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        path = Path(str(entry.get("path", "")))
+        if not path.is_file():
+            continue
+        try:
+            rel = path.relative_to(WORKSPACE)
+        except ValueError:
+            continue
+        items.append({**entry, "path": str(rel), "name": path.name})
+    return items
+
+
+def _save_pending(items: list[dict]) -> None:
+    META_DIR.mkdir(parents=True, exist_ok=True)
+    PENDING_FILE.write_text(json.dumps(items, indent=2))
+
+
+@app.route("/api/pending")
+def pending():
+    return jsonify(
+        {"items": _load_pending(), "projects": [p["name"] for p in _load_registry()]}
+    )
+
+
+@app.route("/api/pending/resolve", methods=["POST"])
+def resolve_pending():
+    data = request.json or {}
+    path = _dest_from_relative(str(data.get("path") or ""))
+    if path is None or not path.is_file():
+        return jsonify({"error": "That file is no longer in the workspace."}), 404
+    project = str(data.get("project") or "").strip()
+    if project:
+        name = _registered_name(project)
+        if not name:
+            return jsonify({"error": "Unknown project."}), 400
+        _ensure_project_structure(name)
+        dest = PROJECTS_DIR / name / path.relative_to(WORKSPACE)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        path.rename(_ensure_unique(dest))
+        _sync_project_links(name)
+    raw = json.loads(PENDING_FILE.read_text()) if PENDING_FILE.exists() else []
+    _save_pending([e for e in raw if str(e.get("path")) != str(path)])
+    return jsonify(
+        {"items": _load_pending(), "projects": [p["name"] for p in _load_registry()]}
+    )
+
+
 @app.route("/api/upload", methods=["POST"])
 def upload():
     uploaded = request.files.getlist("files")

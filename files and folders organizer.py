@@ -808,19 +808,46 @@ def load_project_registry(home: Path) -> list[dict]:
     return [p for p in data if isinstance(p, dict) and p.get("name")]
 
 
+def pending_matches_path(home: Path) -> Path:
+    return home / ".fafo" / "pending_matches.json"
+
+
+def load_pending_matches(home: Path) -> list[dict]:
+    """Files the organizer left in their category folder because the project match was unclear."""
+    path = pending_matches_path(home)
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [p for p in data if isinstance(p, dict) and p.get("path")]
+
+
+def save_pending_matches(home: Path, entries: list[dict]) -> None:
+    path = pending_matches_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entries, indent=2))
+
+
 def classify_project(
     client: OpenAI,
     model: str,
     filename: str,
     projects: list[dict],
     reporter: StatusReporter = None,
-) -> Optional[str]:
-    """Ask the model which registered project a file belongs to (None when unsure)."""
+) -> dict:
+    """Ask the model which registered project a file belongs to, and how sure it is."""
     names = [str(p["name"]) for p in projects]
     schema = {
         "type": "object",
-        "properties": {"project": {"type": "string", "enum": ["none"] + names}},
-        "required": ["project"],
+        "properties": {
+            "project": {"type": "string", "enum": ["none"] + names},
+            "confidence": {"type": "string", "enum": ["clear", "unsure"]},
+        },
+        "required": ["project", "confidence"],
         "additionalProperties": False,
     }
     listing = "\n".join(
@@ -833,6 +860,8 @@ def classify_project(
         "product, client or subject.\n"
         "- Generic files (notes, receipts, photos, downloads) that match no project name or description "
         "get none.\n"
+        "- Set confidence to clear only when the filename unambiguously belongs to that project; "
+        "use unsure when it is merely a possibility.\n"
         "- Prefer none over a weak guess.\n"
         f"Projects:\n{listing}"
     )
@@ -859,15 +888,17 @@ def classify_project(
                 }
             },
         )
-        choice = json.loads(response.output_text).get("project", "none")
+        match = json.loads(response.output_text)
     except Exception as exc:
         emit_status(reporter, f"OpenAI project match failed for {filename}: {exc}")
-        return None
+        return {"project": None, "confidence": "unsure"}
 
+    choice = match.get("project", "none")
+    confidence = "clear" if match.get("confidence") == "clear" else "unsure"
     if choice in names:
-        emit_status(reporter, f"Project match for {filename}: {choice}")
-        return choice
-    return None
+        emit_status(reporter, f"Project match for {filename}: {choice} ({confidence})")
+        return {"project": choice, "confidence": confidence}
+    return {"project": None, "confidence": "unsure"}
 
 
 def project_destination(dest: Path, project: str) -> Path:
@@ -880,9 +911,9 @@ def project_destination(dest: Path, project: str) -> Path:
     return home / "Projects" / project / relative
 
 
-def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool) -> None:
+def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool) -> Path:
     if path.parent == dest_dir:
-        return
+        return path
     dest_dir.mkdir(parents=True, exist_ok=True)
     target = dest_dir / path.name
     target = ensure_unique_path(target)
@@ -892,8 +923,9 @@ def move_to_destination(path: Path, dest_dir: Path, skip_permission_errors: bool
     except PermissionError:
         if skip_permission_errors:
             print(f"SKIP (permission): {path.name}")
-        else:
-            raise
+            return path
+        raise
+    return target
 
 
 def prune_empty_directories(root: Path, skip_permission_errors: bool) -> None:
@@ -1341,22 +1373,44 @@ def main():
         organize_started = time.time()
         organize_scanned = 0
         moved = 0
+        pending_matches = load_pending_matches(Path.home())
+        pending_paths = {str(entry["path"]) for entry in pending_matches}
         for path in iter_supported_paths(root, args.recursive, include_application_dirs=True):
             if is_within(path, script_dir):
                 continue
             organize_scanned += 1
             emit_progress("organizing", organize_scanned, organize_total)
             dest = route_destination(path)
+            asked_project = None
             if dest and projects and client is not None:
-                project = classify_project(client, args.model, path.name, projects, reporter)
-                if project:
+                match = classify_project(client, args.model, path.name, projects, reporter)
+                project = match.get("project")
+                if project and match.get("confidence") == "clear":
                     dest = project_destination(dest, project)
+                elif project:
+                    # Possible but unclear: keep the file in its category folder and
+                    # ask the user instead of moving it into a project on a guess.
+                    asked_project = project
+                    emit_status(reporter, f"Needs review: {path.name} may belong to {project}")
             if dest:
                 if args.dry_run:
                     print(f"DRY-RUN: {path.name} -> {dest}")
+                    if asked_project:
+                        print(f"NEEDS REVIEW: {path.name} (suggested project: {asked_project})")
                 else:
                     emit_status(reporter, f"Moving {path.name} to {dest}")
-                    move_to_destination(path, dest, skip_permission_errors=not args.no_skip_permission_errors)
+                    final_path = move_to_destination(
+                        path, dest, skip_permission_errors=not args.no_skip_permission_errors
+                    )
+                    if asked_project and str(final_path) not in pending_paths:
+                        pending_matches.append(
+                            {
+                                "path": str(final_path),
+                                "name": final_path.name,
+                                "project": asked_project,
+                            }
+                        )
+                        pending_paths.add(str(final_path))
                 moved += 1
             if (organize_scanned % 12) == 0:
                 print_phase_progress(
@@ -1372,7 +1426,10 @@ def main():
             organize_total,
             organize_started,
             moved=moved,
+            needs_review=len(pending_matches),
         )
+        if not args.dry_run:
+            save_pending_matches(Path.home(), pending_matches)
 
     if args.prune_empty_dirs:
         if not is_within(script_dir, root):

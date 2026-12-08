@@ -530,6 +530,30 @@ body {
 }
 .suggest-chip:hover { border-color: var(--accent); color: var(--accent); }
 
+.review-list { display: flex; flex-direction: column; gap: .6rem; }
+.review-item {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: .65rem .75rem;
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  background: var(--card-bg);
+}
+.review-file { font-weight: 600; font-size: .9rem; word-break: break-word; }
+.review-meta { color: var(--text-muted); font-size: .82rem; }
+.review-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.review-actions select {
+  flex: 1;
+  min-width: 0;
+  padding: .4rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: .82rem;
+  background: var(--card-bg);
+  color: var(--text);
+}
+
 @media (max-width: 640px) {
   .header { flex-direction: column; gap: .75rem; align-items: flex-start; }
   .options-grid { grid-template-columns: 1fr; }
