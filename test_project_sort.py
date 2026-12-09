@@ -41,6 +41,30 @@ class FilingTests(unittest.TestCase):
 
     @patch.dict('os.environ', OPENAI_API_KEY='test')
     @patch('project_sort.OpenAI')
+    def test_description_only_skips_examples_and_history(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text(json.dumps([dict(name='Sound', note='Audio editing', urls=['https://example.com'])]))
+        (self.root / MEMORY).write_text('Not valid JSON; this must not be read')
+        (self.root / 'unknown.txt').touch()
+        create = client.return_value.responses.create
+        create.return_value.output_text = json.dumps({'choices': [
+            dict(file='take.txt', project='Sound', folder=''),
+            dict(file='unknown.txt', project='Music', folder='Mixes'),
+        ]})
+        result = plan(self.root, description_file=descriptions)
+        self.assertEqual(result['notice'], '')
+        self.assertEqual([(row['file'], row['project']) for row in result['rows']],
+                         [('take.txt', 'Sound'), ('unknown.txt', '')])
+        prefix, payload = create.call_args.kwargs['input'].split('\n', 1)
+        self.assertIn('JSON', prefix)
+        self.assertEqual(json.loads(payload), {
+            'projects': {'Sound': {'description': 'Audio editing', 'folders': ['']}},
+            'files': [dict(file='take.txt', excerpt='Intro remix'), dict(file='unknown.txt', excerpt='')],
+        })
+        self.assertTrue((self.root / 'take.txt').is_file())
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
     def test_review_saves_reason_for_confirmed_suggestion_and_reuses_it(self, openai):
         create = openai.return_value.responses.create
         create.return_value.output_text = json.dumps({'choices': [dict(file='take.txt', project='Music', folder='Mixes')]})

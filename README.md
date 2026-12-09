@@ -35,6 +35,16 @@ Upload the contents of a parent folder: loose files to sort, plus one folder per
 
 AI suggestions send batches of names, text excerpts, folder lists and examples to OpenAI. Turn suggestions off for manual review. Locally, `python3 "files and folders organizer.py" --projects --root ~/Desktop --dry-run` prints the plan; omit `--dry-run` to confirm moves interactively.
 
+### Description-only test
+
+Run against a folder of loose test files using a separate JSON file containing a list of `{"name": "Project name", "note": "What belongs in this project"}` entries:
+
+```bash
+python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/projects.json
+```
+
+With `OPENAI_API_KEY` configured, this sends project names and notes along with test filenames and available text excerpts to OpenAI. Results suggest projects only, not subfolders. A `null` project means unassigned; check `notice` for AI availability errors before scoring the results. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
+
 ## macOS background watcher
 
 Run this from the updated repository on your Mac (not in the hosted preview):
