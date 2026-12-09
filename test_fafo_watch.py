@@ -40,7 +40,7 @@ class WatcherTests(unittest.TestCase):
 
             def ask(path):
                 prompts.append(path)
-                return '' if path.name == 'skip.txt' else '  Project notes  '
+                return '' if path.name == 'skip.txt' else '  Project notes\n\nSecond paragraph  '
 
             with self.assertRaises(StopIteration):
                 watch(root, ask, save_note, lambda: next(ticks))
@@ -48,17 +48,23 @@ class WatcherTests(unittest.TestCase):
             self.assertEqual(prompts, [Path('Project/arrival.txt'), Path('skip.txt')])
             note, = map(json.loads, (root / '.fafo-arrivals.jsonl').read_text().splitlines())
             self.assertEqual(note['file'], 'Project/arrival.txt')
-            self.assertEqual(note['reason'], 'Project notes')
+            self.assertEqual(note['reason'], 'Project notes\n\nSecond paragraph')
             self.assertEqual(arrival.read_text(), 'copy complete')
             self.assertTrue((root / 'skip.txt').is_file())
 
     @patch('fafo_watch.subprocess.run')
     def test_dialog_treats_filename_as_data(self, run):
-        run.return_value = subprocess.CompletedProcess([], 0, stdout='My reason\n')
+        note = 'First line\n\nSecond paragraph\n'
+        run.return_value = subprocess.CompletedProcess([], 0, stdout=note)
         path = Path('Project/a "quoted" filename.txt')
-        self.assertEqual(ask_macos(path), 'My reason\n')
-        self.assertEqual(run.call_args.args[0], ['/usr/bin/osascript', '-', str(path)])
+        self.assertEqual(ask_macos(path), note)
+        self.assertEqual(run.call_args.args[0], ['/usr/bin/osascript', '-l', 'JavaScript', '-', str(path)])
         self.assertNotIn(str(path), run.call_args.kwargs['input'])
+
+    @patch('fafo_watch.subprocess.run')
+    def test_dialog_timeout_skips_note(self, run):
+        run.side_effect = subprocess.TimeoutExpired('osascript', 120)
+        self.assertEqual(ask_macos(Path('Project/file.txt')), '')
 
 
 if __name__ == '__main__':

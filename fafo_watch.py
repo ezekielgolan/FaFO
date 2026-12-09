@@ -10,18 +10,37 @@ import sys
 import time
 
 
-DIALOG = '''on run argv
-    with timeout of 150 seconds
-        try
-            set response to display dialog ("Why here?" & return & return & (item 1 of argv)) with title "FaFO" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" giving up after 120
-            if gave up of response then return ""
-            return text returned of response
-        on error messageText number errorNumber
-            if errorNumber is -128 then return ""
-            error messageText number errorNumber
-        end try
-    end timeout
-end run'''
+DIALOG = '''ObjC.import('AppKit');
+
+function run(argv) {
+    const app = $.NSApplication.sharedApplication;
+    app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+
+    const alert = $.NSAlert.alloc.init;
+    alert.messageText = 'FaFO: Why here?';
+    alert.informativeText = argv[0];
+    alert.addButtonWithTitle('Save');
+    alert.addButtonWithTitle('Skip').keyEquivalent = '\\u001b';
+
+    const scroll = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(0, 0, 440, 180));
+    scroll.hasVerticalScroller = true;
+    scroll.borderType = $.NSBezelBorder;
+    const editor = $.NSTextView.alloc.initWithFrame(scroll.contentView.bounds);
+    editor.richText = false;
+    editor.font = $.NSFont.systemFontOfSize(14);
+    editor.textContainerInset = $.NSMakeSize(8, 8);
+    editor.verticallyResizable = true;
+    editor.autoresizingMask = $.NSViewWidthSizable;
+    editor.textContainer.widthTracksTextView = true;
+    editor.setAccessibilityLabel('Why here?');
+    scroll.documentView = editor;
+    alert.accessoryView = scroll;
+    alert.layout;
+    alert.window.initialFirstResponder = editor;
+
+    app.activateIgnoringOtherApps(true);
+    return alert.runModal === $.NSAlertFirstButtonReturn ? ObjC.unwrap(editor.string) : '';
+}'''
 
 
 def snapshot(root):
@@ -64,8 +83,11 @@ def watch(root, ask, save, wait):
 
 
 def ask_macos(path):
-    result = subprocess.run(['/usr/bin/osascript', '-', str(path)], input=DIALOG,
-                            text=True, capture_output=True)
+    try:
+        result = subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-', str(path)],
+                                input=DIALOG, text=True, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return ''
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or 'Could not show the macOS dialog.')
     return result.stdout
