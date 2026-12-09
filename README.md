@@ -44,7 +44,11 @@ python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/pr
   --progress > ~/Desktop/fafo-dry-run.json
 ```
 
-With `OPENAI_API_KEY` configured, this sends project names and notes along with test filenames and available text excerpts to OpenAI. Results suggest projects only, not subfolders. For a 100-file test, put exactly 100 loose test files directly in `FaFO-test`. `--progress` prints each batch’s status in Terminal while keeping the JSON report separate. Images, audio and video are assessed by filename only. A `null` project means unassigned; check `notice` for AI availability errors before scoring against your own expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
+Install `openai` and `pymupdf` in the Python environment you use to run this command. For audio and video, install FFmpeg as well (`brew install ffmpeg` on macOS with Homebrew).
+
+With `OPENAI_API_KEY` configured, FaFO sends project names and notes and bounded samples of **file contents** to OpenAI, using numbers instead of filenames. It reads text, samples multiple PDF pages (including page images when no text is found), reads Word `.docx` paragraphs and Excel `.xlsx` cells, and analyzes common image formats. It samples video frames from the first 30 seconds and sends up to 45 seconds of each supported audio file to OpenAI for transcription. Use only test files you’re comfortable sending to OpenAI.
+
+Results suggest projects only, not subfolders. `--progress` prints live status in Terminal while keeping the JSON report separate. A `null` project means unassigned; `content_source` and `content_status` show what FaFO sampled or why it skipped a file. Unsupported, empty, or unreadable files remain unassigned without a filename guess. Check `notice` for AI availability errors before comparing against your expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
 
 ## macOS background watcher
 

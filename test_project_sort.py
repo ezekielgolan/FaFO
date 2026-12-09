@@ -27,7 +27,7 @@ class FilingTests(unittest.TestCase):
         descriptions = self.root / 'projects.json'
         descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
         for i in range(99):
-            (self.root / f'sample-{i:02}.png').touch()
+            (self.root / f'sample-{i:02}.txt').write_text('Sound editing')
         files_before = sorted(self.root.iterdir())
         stdout, stderr = io.StringIO(), io.StringIO()
         create = client.return_value.responses.create
@@ -45,8 +45,39 @@ class FilingTests(unittest.TestCase):
         self.assertEqual(create.call_count, 5)
         self.assertEqual(len(json.loads(stdout.getvalue())['suggestions']), 100)
         self.assertEqual(stderr.getvalue().count('Batch complete: 0 suggested, 20 unassigned.'), 5)
-        self.assertIn('1 with text excerpts, 19 by filename only', stderr.getvalue())
+        self.assertIn('20 with readable content, 0 skipped', stderr.getvalue())
+        self.assertTrue(all(row['content_status'] == 'sampled' for row in json.loads(stdout.getvalue())['suggestions']))
         self.assertEqual(sorted(self.root.iterdir()), files_before)
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_dry_run_does_not_ask_ai_to_guess_from_unreadable_files(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
+        (self.root / 'take.txt').unlink()
+        (self.root / 'Sound.zip').touch()
+        result = plan(self.root, description_file=descriptions)
+        row, = result['rows']
+        self.assertEqual((row['project'], row['content_status']), ('', 'unsupported'))
+        client.return_value.responses.create.assert_not_called()
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_dry_run_sends_image_contents_with_anonymous_id(self, client):
+        import pymupdf
+
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
+        with pymupdf.open() as doc:
+            doc.new_page(width=32, height=32).get_pixmap().save(self.root / 'misleading.png')
+        create = client.return_value.responses.create
+        create.return_value.output_text = '{"choices":[{"id":"1","project":"Sound"}]}'
+        image_row = plan(self.root, description_file=descriptions)['rows'][0]
+        self.assertEqual((image_row['project'], image_row['content_source']), ('Sound', 'image'))
+        content = create.call_args.kwargs['input'][0]['content']
+        self.assertEqual(json.loads(content[1]['text']), dict(id='1', excerpt=''))
+        self.assertTrue(content[2]['image_url'].startswith('data:image/jpeg;base64,'))
+        self.assertNotIn('misleading.png', str(content))
 
     def test_manual_correction_and_repeat(self):
         r = plan(self.root, False)['rows'][0]
@@ -77,19 +108,20 @@ class FilingTests(unittest.TestCase):
         (self.root / 'unknown.txt').touch()
         create = client.return_value.responses.create
         create.return_value.output_text = json.dumps({'choices': [
-            dict(file='take.txt', project='Sound', folder=''),
-            dict(file='unknown.txt', project='Music', folder='Mixes'),
+            dict(id='1', project='Sound'),
+            dict(id='2', project='Sound'),  # An unsolicited choice for a skipped file must be ignored.
         ]})
         result = plan(self.root, description_file=descriptions)
         self.assertEqual(result['notice'], '')
         self.assertEqual([(row['file'], row['project']) for row in result['rows']],
                          [('take.txt', 'Sound'), ('unknown.txt', '')])
-        prefix, payload = create.call_args.kwargs['input'].split('\n', 1)
-        self.assertIn('JSON', prefix)
-        self.assertEqual(json.loads(payload), {
+        self.assertEqual([row['content_status'] for row in result['rows']], ['sampled', 'empty'])
+        header, evidence = create.call_args.kwargs['input'][0]['content']
+        self.assertEqual(json.loads(header['text'].split('\n', 1)[1]), {
             'projects': {'Sound': {'description': 'Audio editing', 'folders': ['']}},
-            'files': [dict(file='take.txt', excerpt='Intro remix'), dict(file='unknown.txt', excerpt='')],
         })
+        self.assertEqual(json.loads(evidence['text']), dict(id='1', excerpt='Intro remix'))
+        self.assertNotIn('take.txt', str(create.call_args.kwargs['input']))
         self.assertTrue((self.root / 'take.txt').is_file())
 
     @patch.dict('os.environ', OPENAI_API_KEY='test')
