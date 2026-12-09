@@ -13,6 +13,8 @@ from typing import Optional
 
 from flask import Flask, request, jsonify, render_template
 
+from project_sort import MEMORY, apply_review, plan
+
 app = Flask(__name__)
 
 WORKSPACE = Path(os.environ.get("WORKSPACE_DIR", "/data/workspace"))
@@ -36,7 +38,7 @@ def _ensure_unique(dest: Path) -> Path:
 def _dest_from_relative(rel: str) -> Optional[Path]:
     """Map an uploaded relative path into the workspace, or None if unsafe."""
     parts = [p for p in rel.replace("\\", "/").split("/") if p not in ("", ".")]
-    if not parts or any(p == ".." for p in parts):
+    if not parts or MEMORY in parts or any(p == ".." for p in parts):
         return None
     return WORKSPACE.joinpath(*parts)
 
@@ -67,7 +69,7 @@ def index():
 def list_files():
     files = []
     for p in sorted(WORKSPACE.rglob("*")):
-        if p.is_file():
+        if p.is_file() and p.name != MEMORY:
             rel = p.relative_to(WORKSPACE)
             files.append(
                 {
@@ -96,6 +98,33 @@ def upload():
         f.save(_ensure_unique(dest))
         count += 1
     return jsonify({"uploaded": count})
+
+
+def project_root(value):
+    if not isinstance(value, str) or Path(value).is_absolute() or any(p.startswith('.') for p in Path(value).parts):
+        raise ValueError('Choose a folder within the workspace.')
+    root = (WORKSPACE / value).resolve()
+    if not root.is_relative_to(WORKSPACE.resolve()) or not root.is_dir():
+        raise ValueError('Workspace folder not found.')
+    return root
+
+
+@app.post('/api/projects/review')
+def review_projects():
+    data = request.get_json()
+    try:
+        return jsonify(plan(project_root(data['root']), data.get('ai', True)))
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        return jsonify(error=str(error)), 400
+
+
+@app.post('/api/projects/apply')
+def apply_projects():
+    data = request.get_json()
+    try:
+        return jsonify(moved=apply_review(project_root(data['root']), data['rows']))
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        return jsonify(error=str(error)), 409
 
 
 @app.route("/api/run", methods=["POST"])

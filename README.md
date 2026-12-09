@@ -29,6 +29,40 @@ If you only want moving and not AI renaming:
 python3 "/absolute/path/to/files and folders organizer.py" -r --organize-only
 ```
 
+## Project-first filing
+
+Upload the contents of a parent folder: loose files to sort, plus one folder per project. Existing files in project folders are examples and stay put. In **Project filing**, choose the workspace (`.`) or an existing relative subfolder and click **Review Files**. Correct the project and folder in the table, then apply. Unassigned files stay untouched; filenames are preserved and conflicting destinations are rejected. Corrections are stored per root in `.fafo-lessons.json`. The web app moves workspace copies, not files on your computer.
+
+AI suggestions send batches of names, text excerpts, folder lists and examples to OpenAI. Turn suggestions off for manual review. Locally, `python3 "files and folders organizer.py" --projects --root ~/Desktop --dry-run` prints the plan; omit `--dry-run` to confirm moves interactively.
+
+### Description-only test
+
+Run against a folder of loose test files using a separate JSON file containing a list of `{"name": "Project name", "note": "What belongs in this project"}` entries:
+
+```bash
+python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/projects.json \
+  --progress > ~/Desktop/fafo-dry-run.json
+```
+
+Install `openai` and `pymupdf` in the Python environment you use to run this command. For audio and video, install FFmpeg as well (`brew install ffmpeg` on macOS with Homebrew).
+
+With `OPENAI_API_KEY` configured, FaFO sends project names and notes and bounded samples of **file contents** to OpenAI, using numbers instead of filenames. It reads text, samples multiple PDF pages (including page images when no text is found), reads Word `.docx` paragraphs and Excel `.xlsx` cells, and analyzes common image formats. It samples video frames from the first 30 seconds and sends up to 45 seconds of each supported audio file to OpenAI for transcription. Use only test files you’re comfortable sending to OpenAI.
+
+Results suggest projects only, not subfolders. `--progress` prints live status in Terminal while keeping the JSON report separate. A `null` project means unassigned; `content_source` and `content_status` show what FaFO sampled or why it skipped a file. Unsupported, empty, or unreadable files remain unassigned without a filename guess. Check `notice` for AI availability errors before comparing against your expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
+
+## macOS background watcher
+
+Run this from the updated repository on your Mac (not in the hosted preview):
+
+```bash
+nohup python3 ./fafo_watch.py > "$HOME/fafo-watch.log" 2>&1 </dev/null &
+echo $!
+```
+
+It watches `~/Desktop/FaFO` and its subfolders while you’re logged in. If macOS requests Desktop access, allow it for the Terminal app. Add a loose file to get a **Why here?** pop-up. A newly arrived folder gets one prompt after its visible files settle, including files in nested folders. Save records the same reason for each file in that group; **Skip** skips the whole group. Empty folders do not prompt. Files added later to an existing folder prompt separately. Existing files at startup and edits to existing files aren’t prompted. Notes are appended to `~/Desktop/FaFO/.fafo-arrivals.jsonl`; this watcher does not run AI, file anything, or change the organizer’s review history.
+
+Keep the printed process ID and replace `PID` in `kill PID` to stop the watcher. Start only one copy. To see errors, open `~/fafo-watch.log`. This command does not start the watcher automatically after login or reboot.
+
 ## Notes
 
 - The organizer script uses the current working directory as the root it processes.

@@ -1015,16 +1015,32 @@ def main():
         help="Print detailed status updates for the current file and API work",
     )
 
+    parser.add_argument('--root', type=Path, default=Path.cwd(), help='Folder to scan (default: current directory)')
+    parser.add_argument('--projects', action='store_true', help='Plan project-first filing; confirm before applying')
     args = parser.parse_args()
     if args.dedupe_apply:
         args.dedupe = True
+        args.dedupe_apply = not args.dry_run
     reporter: StatusReporter = None
     if args.trace:
         def _report(message: str) -> None:
             print(f"STATUS: {message}", flush=True)
 
         reporter = _report
-    root = Path.cwd()
+    root = args.root.expanduser().resolve()
+    if not root.is_dir():
+        parser.error('--root must name an existing directory')
+    if args.projects:
+        from project_sort import apply_review, plan
+        review = plan(root, model=args.model)
+        if review['notice']:
+            print(review['notice'])
+        for row in review['rows']:
+            destination = Path(row['project']) / row['folder'] / row['file'] if row['project'] else 'leave in place'
+            print(f"{row['file']} -> {destination}")
+        if not args.dry_run and any(r['project'] for r in review['rows']) and input('Apply these moves? [y/N] ').lower() == 'y':
+            print(f"Moved {apply_review(root, review['rows'])} files.")
+        return
     script_dir = Path(__file__).resolve().parent
     run_started = time.time()
     print(f"Run started clock={format_clock(run_started)} root={root}")
@@ -1228,7 +1244,9 @@ def main():
                 continue
             organize_scanned += 1
             dest = route_destination(path)
-            if dest:
+            if dest and args.dry_run:
+                print(f'DRY-RUN MOVE: {path} -> {dest / path.name}')
+            elif dest:
                 emit_status(reporter, f"Moving {path.name} to {dest}")
                 move_to_destination(path, dest, skip_permission_errors=not args.no_skip_permission_errors)
                 moved += 1
@@ -1248,7 +1266,7 @@ def main():
             moved=moved,
         )
 
-    if args.prune_empty_dirs:
+    if args.prune_empty_dirs and not args.dry_run:
         if not is_within(script_dir, root):
             emit_status(reporter, f"Pruning empty directories under {root}")
             prune_empty_directories(root, skip_permission_errors=not args.no_skip_permission_errors)

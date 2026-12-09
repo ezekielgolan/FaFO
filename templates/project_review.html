@@ -1,0 +1,18 @@
+<section class="card projects" aria-labelledby="projectTitle">
+  <h2 class="card-title" id="projectTitle">Project filing</h2>
+  <p>Upload a folder containing loose files and project folders. Each top-level folder is one project; files already inside it are examples, not items to move.</p>
+  <label for="projectRoot">Folder to review</label>
+  <input id="projectRoot" value="." aria-describedby="rootHint">
+  <small id="rootHint">Use . for the whole workspace, or enter a subfolder path.</small>
+  <label class="option"><input type="checkbox" id="projectAI" checked> Suggest destinations with AI</label>
+  <small>AI uses filenames, filed examples and short readable excerpts. Turn it off to file manually.</small>
+  <div class="action-row"><button class="btn btn-secondary" id="reviewProjects">Review Files</button></div>
+  <p role="status" id="projectStatus"></p>
+  <div id="projectReview" hidden>
+    <small id="projectReasonHint">Optional: explain what makes the file belong in this project and folder. Applying saves the note. When AI suggestions are on, FaFO can share it with OpenAI to guide future reviews.</small>
+    <div class="project-table" role="region" aria-label="Review destinations" tabindex="0">
+      <table><caption>Review destinations · filenames stay unchanged</caption><thead><tr><th scope="col">File</th><th scope="col">Project</th><th scope="col">Folder</th><th scope="col">Why here?</th></tr></thead><tbody id="projectRows"></tbody></table>
+    </div>
+    <button class="btn btn-primary" id="applyProjects">Apply Reviewed Choices</button>
+  </div>
+</section>
