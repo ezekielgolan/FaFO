@@ -36,8 +36,8 @@ function run(argv) {
     const alert = $.NSAlert.alloc.init;
     alert.messageText = 'FaFO: Why here?';
     alert.informativeText = argv[0];
-    const saveButton = alert.addButtonWithTitle('Save');
-    alert.addButtonWithTitle('Skip').keyEquivalent = '\\u001b';
+    alert.addButtonWithTitle('Save');
+    alert.addButtonWithTitle('Skip');
 
     const scroll = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(0, 0, 440, 180));
     scroll.hasVerticalScroller = true;
@@ -54,8 +54,9 @@ function run(argv) {
     alert.accessoryView = scroll;
     alert.layout;
     // Return inserts a newline instead of activating Save.
-    saveButton.keyEquivalent = '';
-    alert.window.defaultButtonCell = null;
+    // Set shortcuts on actual buttons; JXA bridges JS null to NSNull, not nil.
+    alert.buttons.objectAtIndex(0).keyEquivalent = '';
+    alert.buttons.objectAtIndex(1).keyEquivalent = '\\u001b';
     alert.window.initialFirstResponder = editor;
 
     app.activateIgnoringOtherApps(true);
