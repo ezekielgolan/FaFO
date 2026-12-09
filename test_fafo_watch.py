@@ -54,7 +54,7 @@ class WatcherTests(unittest.TestCase):
 
     @patch('fafo_watch.subprocess.run')
     def test_dialog_treats_filename_as_data(self, run):
-        note = 'First line\n\nSecond paragraph\n'
+        note = 'First line\n\n' + 'A longer paragraph. ' * 250 + '\nSecond paragraph\n'
         run.return_value = subprocess.CompletedProcess([], 0, stdout=note)
         path = Path('Project/a "quoted" filename.txt')
         self.assertEqual(ask_macos(path), note)
@@ -62,9 +62,10 @@ class WatcherTests(unittest.TestCase):
         self.assertNotIn(str(path), run.call_args.kwargs['input'])
 
     @patch('fafo_watch.subprocess.run')
-    def test_dialog_timeout_skips_note(self, run):
-        run.side_effect = subprocess.TimeoutExpired('osascript', 120)
-        self.assertEqual(ask_macos(Path('Project/file.txt')), '')
+    def test_dialog_waits_for_user_to_skip_without_a_deadline(self, run):
+        run.return_value = subprocess.CompletedProcess([], 0, stdout='\n')
+        self.assertEqual(ask_macos(Path('Project/file.txt')).strip(), '')
+        self.assertIsNone(run.call_args.kwargs.get('timeout'))
 
 
 if __name__ == '__main__':

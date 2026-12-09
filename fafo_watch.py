@@ -14,12 +14,29 @@ DIALOG = '''ObjC.import('AppKit');
 
 function run(argv) {
     const app = $.NSApplication.sharedApplication;
-    app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+    app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
+
+    // Route standard editing shortcuts to the focused text view.
+    const menu = $.NSMenu.alloc.init;
+    const appItem = $.NSMenuItem.alloc.init;
+    appItem.submenu = $.NSMenu.alloc.initWithTitle('FaFO');
+    menu.addItem(appItem);
+    const editItem = $.NSMenuItem.alloc.init;
+    const edit = $.NSMenu.alloc.initWithTitle('Edit');
+    for (const [title, selector, key] of [
+        ['Cut', 'cut:', 'x'], ['Copy', 'copy:', 'c'],
+        ['Paste', 'paste:', 'v'], ['Select All', 'selectAll:', 'a']
+    ]) {
+        edit.addItemWithTitleActionKeyEquivalent(title, $.NSSelectorFromString(selector), key);
+    }
+    editItem.submenu = edit;
+    menu.addItem(editItem);
+    app.mainMenu = menu;
 
     const alert = $.NSAlert.alloc.init;
     alert.messageText = 'FaFO: Why here?';
     alert.informativeText = argv[0];
-    alert.addButtonWithTitle('Save');
+    const saveButton = alert.addButtonWithTitle('Save');
     alert.addButtonWithTitle('Skip').keyEquivalent = '\\u001b';
 
     const scroll = $.NSScrollView.alloc.initWithFrame($.NSMakeRect(0, 0, 440, 180));
@@ -36,6 +53,9 @@ function run(argv) {
     scroll.documentView = editor;
     alert.accessoryView = scroll;
     alert.layout;
+    // Return inserts a newline instead of activating Save.
+    saveButton.keyEquivalent = '';
+    alert.window.defaultButtonCell = null;
     alert.window.initialFirstResponder = editor;
 
     app.activateIgnoringOtherApps(true);
@@ -83,11 +103,8 @@ def watch(root, ask, save, wait):
 
 
 def ask_macos(path):
-    try:
-        result = subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-', str(path)],
-                                input=DIALOG, text=True, capture_output=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        return ''
+    result = subprocess.run(['/usr/bin/osascript', '-l', 'JavaScript', '-', str(path)],
+                            input=DIALOG, text=True, capture_output=True)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or 'Could not show the macOS dialog.')
     return result.stdout
