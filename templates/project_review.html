@@ -9,7 +9,10 @@
   <div class="action-row"><button class="btn btn-secondary" id="reviewProjects">Review Files</button></div>
   <p role="status" id="projectStatus"></p>
   <div id="projectReview" hidden>
-    <table><caption>Review destinations · filenames stay unchanged</caption><thead><tr><th>File</th><th>Project</th><th>Folder</th></tr></thead><tbody id="projectRows"></tbody></table>
+    <small id="projectReasonHint">Optional: explain what makes the file belong in this project and folder. Applying saves the note. When AI suggestions are on, FaFO can share it with OpenAI to guide future reviews.</small>
+    <div class="project-table" role="region" aria-label="Review destinations" tabindex="0">
+      <table><caption>Review destinations · filenames stay unchanged</caption><thead><tr><th scope="col">File</th><th scope="col">Project</th><th scope="col">Folder</th><th scope="col">Why here?</th></tr></thead><tbody id="projectRows"></tbody></table>
+    </div>
     <button class="btn btn-primary" id="applyProjects">Apply Reviewed Choices</button>
   </div>
 </section>

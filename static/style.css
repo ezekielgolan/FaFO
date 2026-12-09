@@ -245,7 +245,10 @@ body {
 .projects > label, .projects small { display: block; margin-top: .5rem; }
 .projects small, .projects caption { color: var(--text-muted); }
 .projects input:not([type=checkbox]), .projects select { width: 100%; border: 1px solid #a3a9b2; border-radius: 6px; padding: .55rem; font: inherit; background: white; }
-.projects table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 1rem 0; }
+.projects textarea { width: 100%; border: 1px solid #a3a9b2; border-radius: 6px; padding: .55rem; font: inherit; color: inherit; background: white; resize: vertical; }
+.projects .project-table { overflow-x: auto; margin: 1rem 0; }
+.projects table { width: 100%; min-width: 34rem; table-layout: fixed; border-collapse: collapse; }
+.projects th:last-child { width: 32%; }
 .projects th, .projects td { padding: .45rem .2rem; text-align: left; overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
 .projects caption { text-align: left; }
 #projectStatus:not(:empty) { margin-top: .8rem; }

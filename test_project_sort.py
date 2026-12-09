@@ -39,6 +39,35 @@ class FilingTests(unittest.TestCase):
         create.return_value.output_text = create.return_value.output_text.replace('Mixes', '../etc')
         self.assertEqual(plan(self.root)['rows'][0]['project'], '')
 
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_review_saves_reason_for_confirmed_suggestion_and_reuses_it(self, openai):
+        create = openai.return_value.responses.create
+        create.return_value.output_text = json.dumps({'choices': [dict(file='take.txt', project='Music', folder='Mixes')]})
+        with patch.object(web_app, 'WORKSPACE', self.root):
+            client = web_app.app.test_client()
+            review = client.post('/api/projects/review', json=dict(root='.'))
+            row = review.json['rows'][0]
+            self.assertEqual((row['project'], row['folder']), ('Music', 'Mixes'))
+            lesson = dict(file='take.txt', project='Music', folder='Mixes', reason='This is a remix, not a raw recording.')
+            row.update(reason='  ' + lesson['reason'] + '  ', corrected=False)
+            result = client.post('/api/projects/apply', json=dict(root='.', rows=[row]))
+            self.assertEqual(result.json, {'moved': 1})
+            self.assertEqual(json.loads((self.root / MEMORY).read_text()), [lesson])
+            (self.root / 'another.txt').touch()
+            self.assertEqual(client.post('/api/projects/review', json=dict(root='.')).status_code, 200)
+            self.assertEqual(json.loads(create.call_args.kwargs['input'])['corrections'], [lesson])
+
+    def test_blank_reason_is_optional_and_invalid_reason_does_not_move_file(self):
+        row = plan(self.root, False)['rows'][0]
+        row.update(project='Music', folder='Mixes')
+        for reason in [123, 'x' * 501]:
+            with self.assertRaises(ValueError):
+                apply_review(self.root, [{**row, 'reason': reason}])
+            self.assertTrue((self.root / 'take.txt').is_file())
+        self.assertEqual(apply_review(self.root, [{**row, 'reason': '   '}]), 1)
+        self.assertFalse((self.root / MEMORY).exists())
+
     def test_invalid_stale_and_colliding_plans(self):
         r = plan(self.root, False)['rows'][0]
         for overrides in [dict(file='../outside'), dict(version='stale'), dict(project='Music', folder='../outside')]:

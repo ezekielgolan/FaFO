@@ -30,7 +30,13 @@
           f.onchange = () => { row.folder = f.value; };
         }
         p.onchange = () => { row.project = p.value; row.folder = ''; folders(); }; folders();
-        return () => ({...row, corrected: row.project !== original.project || row.folder !== original.folder});
+        const reason = document.createElement('textarea');
+        reason.setAttribute('aria-label', 'Why here? for ' + row.file);
+        reason.setAttribute('aria-describedby', 'projectReasonHint');
+        reason.rows = 2;
+        reason.maxLength = 500;
+        tr.insertCell().append(reason);
+        return () => ({...row, reason: reason.value, corrected: row.project !== original.project || row.folder !== original.folder});
       });
       status.textContent = `${data.notice} ${choices.length} file(s) to review. Nothing has moved.`.trim(); panel.hidden = false;
     } catch (e) { status.textContent = e.message; } finally { busy(false); }
