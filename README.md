@@ -40,10 +40,11 @@ AI suggestions send batches of names, text excerpts, folder lists and examples t
 Run against a folder of loose test files using a separate JSON file containing a list of `{"name": "Project name", "note": "What belongs in this project"}` entries:
 
 ```bash
-python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/projects.json
+python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/projects.json \
+  --progress > ~/Desktop/fafo-dry-run.json
 ```
 
-With `OPENAI_API_KEY` configured, this sends project names and notes along with test filenames and available text excerpts to OpenAI. Results suggest projects only, not subfolders. A `null` project means unassigned; check `notice` for AI availability errors before scoring the results. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
+With `OPENAI_API_KEY` configured, this sends project names and notes along with test filenames and available text excerpts to OpenAI. Results suggest projects only, not subfolders. For a 100-file test, put exactly 100 loose test files directly in `FaFO-test`. `--progress` prints each batch’s status in Terminal while keeping the JSON report separate. Images, audio and video are assessed by filename only. A `null` project means unassigned; check `notice` for AI availability errors before scoring against your own expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
 
 ## macOS background watcher
 

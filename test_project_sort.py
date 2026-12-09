@@ -1,13 +1,15 @@
+import io
 import json
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import web_app
-from project_sort import MEMORY, apply_review, plan
+from project_sort import MEMORY, apply_review, main, plan
 
 
 class FilingTests(unittest.TestCase):
@@ -18,6 +20,33 @@ class FilingTests(unittest.TestCase):
         (self.root / 'Music' / 'Mixes').mkdir(parents=True)
         (self.root / 'Music/Mixes/intro.wav').touch()
         (self.root / 'take.txt').write_text('Intro remix')
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_cli_reports_progress_for_five_batches_without_moving_files(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
+        for i in range(99):
+            (self.root / f'sample-{i:02}.png').touch()
+        files_before = sorted(self.root.iterdir())
+        stdout, stderr = io.StringIO(), io.StringIO()
+        create = client.return_value.responses.create
+
+        def check_live_progress(**kwargs):
+            batch_num = create.call_count
+            self.assertIn(f'Checking files {(batch_num - 1) * 20 + 1}–{batch_num * 20} of 100', stderr.getvalue())
+            self.assertEqual(stdout.getvalue(), '')
+            return type('Response', (), {'output_text': '{"choices":[]}'})()
+
+        create.side_effect = check_live_progress
+        with patch.object(sys, 'argv', ['project_sort.py', '--root', str(self.root), '--descriptions',
+                                         str(descriptions), '--progress']), redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(main(), 0)
+        self.assertEqual(create.call_count, 5)
+        self.assertEqual(len(json.loads(stdout.getvalue())['suggestions']), 100)
+        self.assertEqual(stderr.getvalue().count('Batch complete: 0 suggested, 20 unassigned.'), 5)
+        self.assertIn('1 with text excerpts, 19 by filename only', stderr.getvalue())
+        self.assertEqual(sorted(self.root.iterdir()), files_before)
 
     def test_manual_correction_and_repeat(self):
         r = plan(self.root, False)['rows'][0]

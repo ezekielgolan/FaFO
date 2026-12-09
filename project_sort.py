@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -75,13 +76,18 @@ def load_descriptions(path):
     return projects
 
 
-def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None):
+def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, progress=None):
     description_only = description_file is not None
     projects = load_descriptions(description_file) if description_only else catalog(root)
     excluded = description_file.resolve() if description_only else None
     rows = [dict(file=p.name, version=version(p), project='', folder='') for p in sorted(root.iterdir())
             if visible(p) and p.is_file() and (excluded is None or p.resolve() != excluded)]
     result = dict(projects={k: v['folders'] for k, v in projects.items()}, rows=rows, notice='')
+    if progress and description_only:
+        progress(f'Dry run: {len(rows)} loose files and {len(projects)} project descriptions. Nothing will be moved.')
+        if rows:
+            progress('FaFO compares filenames and available text excerpts with the descriptions. '
+                     'It ignores filed examples and past corrections and favors leaving weak or ambiguous matches unassigned.')
     if not use_ai or not rows or not projects:
         return result
     if not os.getenv('OPENAI_API_KEY'):
@@ -102,6 +108,10 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None):
         payload = json.dumps(dict(context, files=files))
         if description_only:
             payload = 'Return JSON choices for this input:\n' + payload
+            if progress:
+                excerpts = sum(bool(f['excerpt'].strip()) for f in files)
+                progress(f'Checking files {i + 1}–{i + len(batch)} of {len(rows)}: '
+                         f'{excerpts} with text excerpts, {len(batch) - excerpts} by filename only.')
         try:
             response = client.responses.create(model=model, instructions=(instructions +
                 'Empty project means leave in place: prefer this for weak or ambiguous evidence. Empty folder means project root. '
@@ -117,6 +127,9 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None):
         except (OpenAIError, ValueError, KeyError, TypeError):
             result['notice'] = 'AI suggestions were unavailable for some files; review them manually.'
             break
+        if progress and description_only:
+            assigned = sum(bool(row['project']) for row in batch)
+            progress(f'Batch complete: {assigned} suggested, {len(batch) - assigned} unassigned.')
     return result
 
 
@@ -165,11 +178,18 @@ def main():
     parser = argparse.ArgumentParser(description='Run a read-only, description-only project classification test.')
     parser.add_argument('--root', type=Path, required=True, help='Folder containing loose test files')
     parser.add_argument('--descriptions', type=Path, required=True, help='JSON array of project names and notes')
+    parser.add_argument('--progress', action='store_true', help='Show live batch updates in the terminal')
     args = parser.parse_args()
+
+    def report(message):
+        print(message, file=sys.stderr, flush=True)
+
     try:
-        result = plan(args.root, description_file=args.descriptions)
+        result = plan(args.root, description_file=args.descriptions, progress=report if args.progress else None)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
+    if args.progress and result['notice']:
+        report(result['notice'])
     suggestions = [dict(file=row['file'], project=row['project'] or None) for row in result['rows']]
     print(json.dumps(dict(suggestions=suggestions, notice=result['notice']), ensure_ascii=False, indent=2))
     return 1 if result['notice'] else 0
