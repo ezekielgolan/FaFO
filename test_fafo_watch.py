@@ -52,6 +52,39 @@ class WatcherTests(unittest.TestCase):
             self.assertEqual(arrival.read_text(), 'copy complete')
             self.assertTrue((root / 'skip.txt').is_file())
 
+    def test_folder_drop_shares_reason_or_skip_including_nested_files(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / 'Models'
+            project.mkdir()
+            prompts = []
+            saved = {}
+
+            def steps():
+                (project / 'Parts/nested').mkdir(parents=True)
+                (project / 'Parts/a').touch()
+                (project / 'Other').mkdir()
+                (project / 'Other/b').touch()
+                (project / 'Empty').mkdir()
+                yield
+                (project / 'Parts/nested/c').touch()
+                yield
+                self.assertNotIn('Models/Parts/ (2 files)', prompts)
+                yield
+                (project / 'Parts/later').touch()
+                yield
+                yield
+
+            def ask(label):
+                prompts.append(str(label))
+                return '' if 'Other/' in str(label) else 'shared note'
+
+            ticks = steps()
+            with self.assertRaises(StopIteration):
+                watch(root, ask, lambda r, p, note: saved.update({str(p): note}), lambda: next(ticks))
+            self.assertEqual(prompts, ['Models/Other/ (1 file)', 'Models/Parts/ (2 files)', 'Models/Parts/later'])
+            self.assertEqual(saved, {f'Models/Parts/{p}': 'shared note' for p in ['a', 'nested/c', 'later']})
+
     @patch('fafo_watch.subprocess.run')
     def test_dialog_treats_filename_as_data(self, run):
         note = 'First line\n\n' + 'A longer paragraph. ' * 250 + '\nSecond paragraph\n'

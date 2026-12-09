@@ -69,9 +69,10 @@ def snapshot(root):
         if not isinstance(exc, FileNotFoundError) or exc.filename == str(root):
             raise exc
 
-    files = {}
+    files, folders = {}, set()
     for parent, dirs, names in os.walk(root, onerror=on_error):
         directory = Path(parent)
+        folders.add(directory.relative_to(root))
         dirs[:] = [name for name in dirs if not name.startswith('.')]
         for name in names:
             if name.startswith('.') or name.endswith(('.download', '.crdownload', '.part')):
@@ -83,24 +84,41 @@ def snapshot(root):
                 continue
             if stat.S_ISREG(info.st_mode):
                 files[path.relative_to(root)] = (info.st_size, info.st_mtime_ns)
-    return files
+    return files, folders
 
 
 def watch(root, ask, save, wait):
-    previous = snapshot(root)
-    seen = set(previous)
+    initial, previous_folders = snapshot(root)
+    seen = set(initial)
+    pending_folders = set()
+    previous_batches = {}
     while True:
         wait()
-        current = snapshot(root)
+        current, folders = snapshot(root)
         seen.intersection_update(current)
-        for path, signature in sorted(current.items()):
-            if path not in seen and previous.get(path) == signature:
-                if (root / path).is_file() and not (root / path).is_symlink():
-                    reason = ask(path).strip()
-                    if reason:
+        pending_folders.intersection_update(folders)
+        # Keep only the outermost new folder, even if nested folders arrive later.
+        for folder in sorted(folders - previous_folders):
+            if pending_folders.isdisjoint(folder.parents):
+                pending_folders.add(folder)
+        batches = {folder: {} for folder in pending_folders}
+        for path in current.keys() - seen:
+            group = next((p for p in path.parents if p in pending_folders), path)
+            batches.setdefault(group, {})[path] = current[path]
+        for group, members in sorted(batches.items()):
+            if members != previous_batches.get(group):
+                continue  # Wait until both membership and file signatures settle.
+            paths = [p for p in sorted(members) if (root / p).is_file() and not (root / p).is_symlink()]
+            if paths:
+                count = len(paths)
+                label = f"{group}/ ({count} file{'s' if count != 1 else ''})" if group in pending_folders else group
+                reason = ask(label).strip()
+                if reason:
+                    for path in paths:
                         save(root, path, reason)
-                seen.add(path)
-        previous = current
+                seen.update(paths)
+            pending_folders.discard(group)
+        previous_batches, previous_folders = batches, folders
 
 
 def ask_macos(path):
