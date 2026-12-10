@@ -1,0 +1,114 @@
+"""Poll a FaFO workspace and run explicitly approved local assessments."""
+
+import argparse
+from getpass import getpass
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def workspace_origin(value):
+    url = urlsplit(value)
+    if url.scheme != 'https' or not url.hostname or url.username is not None or url.path not in ('', '/') or url.query or url.fragment:
+        raise ValueError('Use the HTTPS workspace origin, without a path or credentials.')
+    return value.rstrip('/')
+
+
+def poll(post, run_task):
+    response = post('claim', {'tasks': ['assessment']})
+    if not isinstance(response, dict) or set(response) != {'job'}:
+        raise ValueError('Unexpected queue response')
+    job = response['job']
+    if job is None:
+        return
+    if (not isinstance(job, dict) or set(job) != {'id', 'task'} or job['task'] != 'assessment'
+            or not isinstance(job['id'], str) or not re.fullmatch('[0-9a-f]{32}', job['id'])):
+        raise ValueError('Unexpected job; nothing was run')
+    try:
+        run_task(job['id'])
+        status = 'succeeded'
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f'Assessment failed ({type(error).__name__}); check the local report directory.', file=sys.stderr, flush=True)
+        status = 'failed'
+    post('complete', {'id': job['id'], 'status': status})
+
+
+def assess(root, catalog, reports, job_id):
+    script = Path(__file__).resolve().with_name('project_sort.py')
+    folder = reports / job_id
+    folder.mkdir(mode=0o700)
+    raw_output = folder / 'output.log'
+    with raw_output.open('x', encoding='utf-8') as raw, (folder / 'progress.log').open('x', encoding='utf-8') as log:
+        subprocess.run([sys.executable, str(script), '--root', str(root), '--descriptions', str(catalog), '--progress'],
+                       stdin=subprocess.DEVNULL, stdout=raw, stderr=log, cwd=folder, check=True, timeout=3300)
+    # Some PDF library diagnostics can leak to stdout ahead of the JSON.
+    output = '\n'.join(line for line in raw_output.read_text(encoding='utf-8').splitlines() if not line.startswith('MuPDF error: '))
+    result = json.loads(output)
+    if not isinstance(result.get('suggestions'), list) or result.get('notice'):
+        raise ValueError('Assessment is incomplete; see output.log')
+    with (folder / 'assessment.json').open('x', encoding='utf-8') as report:
+        json.dump(result, report, ensure_ascii=False, indent=2)
+    raw_output.unlink()
+    print(f'Assessment saved to {folder / "assessment.json"}', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--workspace', required=True)
+    parser.add_argument('--approve', required=True, choices=['assessment'], help='Approve read-only assessments, including sending file samples to OpenAI')
+    parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--catalog', type=Path, required=True)
+    parser.add_argument('--reports', type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        origin = workspace_origin(args.workspace)
+        root, catalog, reports = [path.expanduser().resolve() for path in (args.root, args.catalog, args.reports)]
+        if not root.is_dir() or not catalog.is_file() or reports.is_relative_to(root):
+            raise ValueError('Choose an existing input folder and catalog, and a report directory outside the input folder.')
+        reports.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    token = getpass('Workspace worker token: ')
+    if not re.fullmatch('[0-9a-f]{64}', token):
+        parser.error('Expected a 64-character lowercase hexadecimal worker token.')
+    opener = build_opener(NoRedirect())
+
+    def post(action, body):
+        req = Request(f'{origin}/api/mac-worker/{action}', data=json.dumps(body).encode(),
+                      headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+        with opener.open(req, timeout=10) as response:
+            return json.loads(response.read(8192))
+
+    print('Waiting for approved assessment jobs. Press Ctrl+C to stop.', flush=True)
+    while True:
+        try:
+            poll(post, lambda job_id: assess(root, catalog, reports, job_id))
+        except HTTPError as error:
+            if error.code < 500:
+                parser.exit(1, f'Workspace request rejected (HTTP {error.code}); check the workspace URL and token.\n')
+            print(f'Workspace unavailable (HTTP {error.code}); will retry.', file=sys.stderr, flush=True)
+        except (URLError, TimeoutError):
+            print('Workspace unavailable; will retry.', file=sys.stderr, flush=True)
+        except ValueError:
+            parser.exit(1, 'Unexpected workspace response; stopped without accepting further jobs.\n')
+        except KeyboardInterrupt:
+            return
+        try:
+            time.sleep(15)
+        except KeyboardInterrupt:
+            return
+
+
+if __name__ == '__main__':
+    main()

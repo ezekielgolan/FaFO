@@ -75,6 +75,28 @@ With `OPENAI_API_KEY` configured, FaFO sends project names, notes, any configure
 
 Results suggest projects only, not subfolders. `--progress` prints live status in Terminal while keeping the JSON report separate. A `null` project means unassigned; `content_source` and `content_status` show what FaFO sampled or why it skipped a file. Each result also has a `reason`: a short AI-generated explanation of a match or an abstention, a fixed message for a skipped file, or `null` when no valid explanation was available. These explanations are not the saved **Why here?** corrections. Unsupported, empty, or unreadable files remain unassigned without a filename guess. Check `notice` for AI availability errors before comparing against your expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
 
+## Run approved assessments on your Mac from the workspace
+
+The Mac worker is opt-in. The only available task is `assessment`, the existing read-only FaFO assessment. The workspace can request it by name; it cannot pass commands, arguments, or paths. Your Mac chooses the input folder and catalog, runs its own checkout, and returns only job status. Reports and logs stay on the Mac. Assessment still sends bounded file samples and catalog context to OpenAI and uses your Mac's `OPENAI_API_KEY`.
+
+1. On your Mac, generate a worker token with `openssl rand -hex 32`. Keep it private and set the same value in the workspace's Secrets dashboard as `FAFO_MAC_WORKER_TOKEN`. Do not paste it in chat or put it in a URL. Rotate it in the dashboard to revoke access. Without a valid token, the worker endpoints deny all requests.
+2. From a trusted, up-to-date local checkout with assessment dependencies installed, start the worker once per session. Use the HTTPS origin that serves the workspace app, not the editor URL. The worker prompts for the token without echoing it and polls every 15 seconds while running. Allow Desktop access if macOS asks. Stop it with `Ctrl+C`.
+
+   ```bash
+   python3 fafo_local_worker.py --workspace 'https://YOUR-WORKSPACE-ORIGIN' \
+     --approve assessment --root "$HOME/Desktop/FaFO-test" \
+     --catalog "$HOME/Downloads/projects.json" --reports "$HOME/fafo-reports"
+   ```
+
+3. From a shell in the running workspace web container, queue or monitor work:
+
+   ```bash
+   python local_jobs.py enqueue assessment
+   python local_jobs.py status
+   ```
+
+Repeat queue requests reuse the pending job. A job expires after one day if unclaimed, or after one hour if claimed but not completed. Interrupted jobs are not retried automatically. The queue lives outside the upload workspace and survives app reloads, but is reset when the web container is replaced. Find the local report at `~/fafo-reports/<job-id>/assessment.json`. Share it only if you want the workspace to see file names and classifications.
+
 ## macOS background watcher
 
 Run this from the updated repository on your Mac (not in the hosted preview):
