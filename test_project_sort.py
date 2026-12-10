@@ -79,6 +79,39 @@ class FilingTests(unittest.TestCase):
         self.assertTrue(content[2]['image_url'].startswith('data:image/jpeg;base64,'))
         self.assertNotIn('misleading.png', str(content))
 
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_cli_exports_reasons_only_for_valid_choices_and_skips(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
+        (self.root / 'ambiguous.txt').write_text('General notes')
+        (self.root / 'unknown.zip').touch()
+        (self.root / 'wrong.txt').write_text('No known project')
+        (self.root / 'no-reason.txt').write_text('Sound editing')
+        create = client.return_value.responses.create
+        create.return_value.output_text = json.dumps({'choices': [
+            dict(id='1', project='', reason='The sample has no audio editing clues.'),
+            dict(id='2', project='Sound', reason=['not text']),
+            dict(id='3', project='Sound', reason='  The sample discusses remixing.  '),
+            dict(id='4', project='Sound', reason='This skipped file must not use an AI reason.'),
+            dict(id='5', project='Unknown project', reason='Invalid choice.'),
+        ]})
+        stdout = io.StringIO()
+        with patch.object(sys, 'argv', ['project_sort.py', '--root', str(self.root), '--descriptions',
+                                       str(descriptions)]), redirect_stdout(stdout):
+            self.assertEqual(main(), 0)
+        rows = {row['file']: (row['project'], row['reason']) for row in json.loads(stdout.getvalue())['suggestions']}
+        self.assertEqual(rows, {
+            'ambiguous.txt': (None, 'The sample has no audio editing clues.'),
+            'no-reason.txt': ('Sound', None),
+            'take.txt': ('Sound', 'The sample discusses remixing.'),
+            'unknown.zip': (None, 'This file type is not supported for content sampling.'),
+            'wrong.txt': (None, None),
+        })
+        self.assertIn('"reason":"..."', create.call_args.kwargs['instructions'])
+        self.assertTrue((self.root / 'take.txt').is_file())
+        self.assertFalse((self.root / MEMORY).exists())
+
     def test_manual_correction_and_repeat(self):
         r = plan(self.root, False)['rows'][0]
         self.assertEqual(apply_review(self.root, [r]), 0)
