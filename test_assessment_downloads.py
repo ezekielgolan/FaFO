@@ -72,6 +72,21 @@ class AssessmentDownloadTests(unittest.TestCase):
         with closing(connect()) as db:
             self.assertIsNone(db.execute('SELECT 1 FROM assessment_downloads WHERE job_id=?', (job_id,)).fetchone())
 
+    def test_multilingual_report_fits_worker_upload_limit(self):
+        folder = self.reports / self.assessment_id
+        folder.mkdir()
+        suggestions = [
+            {'file': f'{index}-מסמך.stl', 'project': 'Prints', 'reason': 'טקסט 中文 sample reason'}
+            for index in range(13)
+        ]
+        (folder / 'assessment.json').write_text(json.dumps({'suggestions': suggestions}), encoding='utf-8')
+        content = render_pdf(self.reports, self.assessment_id)
+        with pymupdf.open(stream=content, filetype='pdf') as doc:
+            self.assertEqual(len(doc), 2)
+            for page in doc:
+                self.assertIn('中文', page.get_text())
+                self.assertIn('sample reason', page.get_text())
+
     def test_expired_link_and_unauthorized_or_wrong_job_upload(self):
         with self.assertRaises(ValueError):
             enqueue('assessment-pdf', 'f' * 32)

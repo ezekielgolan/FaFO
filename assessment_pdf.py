@@ -53,6 +53,8 @@ def write_assessment_pdf(report, destination):
             if not data:
                 page.insert_text((37, 145), 'No files to report.', fontsize=11)
             page.insert_text((32, 710), f'Page {start // 12 + 1} of {max(1, (len(rows) + 11) // 12)}', fontsize=9)
+        # HTML cells can embed full fallback fonts; retain only the glyphs the report uses.
+        pdf.subset_fonts()
         content = pdf.tobytes(garbage=3, deflate=True)
     with Path(destination).expanduser().open('xb') as output:
         output.write(content)
