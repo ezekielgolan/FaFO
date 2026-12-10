@@ -22,7 +22,7 @@ class FilingTests(unittest.TestCase):
     def test_dry_run_sends_key_people_as_project_context(self, client):
         descriptions = self.root / 'projects.json'
         descriptions.write_text(json.dumps([
-            dict(name='Sound', note='Audio editing', key_people=[
+            dict(name='Sound', note='Audio editing and mix revision notes', key_people=[
                 dict(name=' Alex Rivera ', aliases=[' Alex R. '], role=' Sound editor '),
                 dict(name='Jamie Lake'),
             ]),
@@ -31,7 +31,8 @@ class FilingTests(unittest.TestCase):
         (self.root / 'take.txt').write_text('Mix revision notes from sound editor Alex Rivera')
         create = client.return_value.responses.create
         create.return_value.output_text = json.dumps({'choices': [
-            dict(id='1', project='Sound', evidence='project_specific', reason='The sound editor discusses mix revisions.'),
+            dict(id='1', project='Sound', evidence='project_specific', sample_clue='mix revision notes',
+                 reason='The sound editor discusses mix revisions.'),
         ]})
         self.assertEqual(plan(self.root, description_file=descriptions)['rows'][0]['project'], 'Sound')
         kwargs = create.call_args.kwargs
@@ -72,11 +73,14 @@ class FilingTests(unittest.TestCase):
             choice = dict(id=str(i), project=project, reason=reason)
             if evidence is not None:
                 choice['evidence'] = evidence
+            if filename == 'take.txt':
+                choice['sample_clue'] = 'Midnight album'
             choices.append(choice)
         client.return_value.responses.create.return_value.output_text = json.dumps(dict(choices=choices))
         rows = plan(self.root, description_file=descriptions)['rows']
         self.assertEqual([row['project'] for row in rows], ['', '', '', 'Music', ''])
-        self.assertEqual([row['reason'] for row in rows[:4]], [sample[-1] for sample in samples[:4]])
+        self.assertEqual([row['reason'] for row in rows[:4]], [sample[-1] for sample in samples[:3]] +
+                          ['A phrase about the project’s work appears in both the content sample and the catalog.'])
         self.assertTrue(all((self.root / sample[0]).is_file() for sample in samples))
         instructions = client.return_value.responses.create.call_args.kwargs['instructions']
         self.assertIn('name an observed detail in the sample', instructions)
@@ -153,13 +157,14 @@ class FilingTests(unittest.TestCase):
     def test_catalog_explains_bad_batch_and_continues(self, client):
         descriptions = self.root / 'projects.json'
         descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
+        (self.root / 'take.txt').write_text('Audio editing')
         for i in range(20):
-            (self.root / f'sample-{i:02}.txt').write_text('Sound editing')
+            (self.root / f'sample-{i:02}.txt').write_text('Audio editing')
         create = client.return_value.responses.create
         create.side_effect = [
             type('Response', (), {'output_text': '{"choices": {}}'})(),
             type('Response', (), {'output_text': '{"choices":[{"id":"21","project":"Sound",'
-                                               '"evidence":"project_specific","reason":"An intro remix."}]}'})(),
+                                               '"evidence":"project_specific","sample_clue":"Audio editing","reason":"Audio editing work."}]}'})(),
         ]
         result = plan(self.root, description_file=descriptions)
         self.assertEqual(create.call_count, 2)
@@ -201,6 +206,30 @@ class FilingTests(unittest.TestCase):
                 self.assertEqual(row['content_status'], 'sampled')
                 self.assertNotIn(cell, row['reason'])
                 self.assertTrue(workbook.is_file())
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_document_rejects_invented_or_name_only_project_links(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text(json.dumps([
+            dict(name='Exhibit', note='Anna Example coordinates the Harbor Exhibit.',
+                 key_people=[dict(name='Anna Example', aliases=['A. Example'])]),
+        ]))
+        candidate = dict(id='1', project='Exhibit', evidence='project_specific',
+                         reason='The document is connected to the exhibit coordinator.')
+        for text, clue, expected in [
+            ('Unrelated account statement.', 'Harbor Exhibit', ''),
+            ('Account confirmation for Anna Example.', 'Anna Example', ''),
+            ('The Harbor Exhibit installation schedule.', 'Harbor Exhibit', 'Exhibit'),
+        ]:
+            with self.subTest(clue=clue, expected=expected):
+                (self.root / 'take.txt').write_text(text)
+                client.return_value.responses.create.return_value.output_text = json.dumps({
+                    'choices': [dict(candidate, sample_clue=clue)],
+                })
+                row, = plan(self.root, description_file=descriptions)['rows']
+                self.assertEqual(row['project'], expected)
+                self.assertNotEqual(row['reason'], candidate['reason'])
 
     def test_dry_run_rejects_malformed_key_people(self):
         descriptions = self.root / 'projects.json'
@@ -301,7 +330,7 @@ class FilingTests(unittest.TestCase):
     @patch('project_sort.OpenAI')
     def test_cli_exports_reasons_only_for_valid_choices_and_skips(self, client):
         descriptions = self.root / 'projects.json'
-        descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
+        descriptions.write_text('[{"name":"Sound","note":"Audio editing, sound editing and intro remix"}]')
         (self.root / 'ambiguous.txt').write_text('General notes')
         (self.root / 'unknown.zip').touch()
         (self.root / 'wrong.txt').write_text('No known project')
@@ -309,8 +338,9 @@ class FilingTests(unittest.TestCase):
         create = client.return_value.responses.create
         create.return_value.output_text = json.dumps({'choices': [
             dict(id='1', project='', reason='The sample has no audio editing clues.'),
-            dict(id='2', project='Sound', evidence='project_specific', reason=['not text']),
-            dict(id='3', project='Sound', evidence='project_specific', reason='  The sample discusses remixing.  '),
+            dict(id='2', project='Sound', evidence='project_specific', sample_clue='Sound editing', reason=['not text']),
+            dict(id='3', project='Sound', evidence='project_specific', sample_clue='Intro remix',
+                 reason='  The sample discusses remixing.  '),
             dict(id='4', project='Sound', reason='This skipped file must not use an AI reason.'),
             dict(id='5', project='Unknown project', reason='Invalid choice.'),
         ]})
@@ -322,7 +352,7 @@ class FilingTests(unittest.TestCase):
         self.assertEqual(rows, {
             'ambiguous.txt': (None, 'The sample has no audio editing clues.'),
             'no-reason.txt': (None, 'The suggestion did not identify a concrete link to the project.'),
-            'take.txt': ('Sound', 'The sample discusses remixing.'),
+            'take.txt': ('Sound', 'A phrase about the project’s work appears in both the content sample and the catalog.'),
             'unknown.zip': (None, 'This file type is not supported for content sampling.'),
             'wrong.txt': (None, None),
         })
@@ -354,12 +384,13 @@ class FilingTests(unittest.TestCase):
     @patch('project_sort.OpenAI')
     def test_description_only_skips_examples_and_history(self, client):
         descriptions = self.root / 'projects.json'
-        descriptions.write_text(json.dumps([dict(name='Sound', note='Audio editing', urls=['https://example.com'])]))
+        descriptions.write_text(json.dumps([dict(name='Sound', note='Audio editing and intro remix', urls=['https://example.com'])]))
         (self.root / MEMORY).write_text('Not valid JSON; this must not be read')
         (self.root / 'unknown.txt').touch()
         create = client.return_value.responses.create
         create.return_value.output_text = json.dumps({'choices': [
-            dict(id='1', project='Sound', evidence='project_specific', reason='The sample discusses an intro remix.'),
+            dict(id='1', project='Sound', evidence='project_specific', sample_clue='Intro remix',
+                 reason='The sample discusses an intro remix.'),
             # An unsolicited choice for a skipped file must be ignored.
             dict(id='2', project='Sound', evidence='project_specific', reason='This file must be ignored.'),
         ]})
@@ -370,7 +401,7 @@ class FilingTests(unittest.TestCase):
         self.assertEqual([row['content_status'] for row in result['rows']], ['sampled', 'empty'])
         header, evidence = create.call_args.kwargs['input'][0]['content']
         self.assertEqual(json.loads(header['text'].split('\n', 1)[1]), {
-            'projects': {'Sound': {'description': 'Audio editing', 'folders': ['']}},
+            'projects': {'Sound': {'description': 'Audio editing and intro remix', 'folders': ['']}},
         })
         self.assertEqual(json.loads(evidence['text']), dict(id='1', format='txt', excerpt='Intro remix'))
         self.assertNotIn('take.txt', str(create.call_args.kwargs['input']))
@@ -425,12 +456,13 @@ class FilingTests(unittest.TestCase):
     @patch('project_sort.OpenAI')
     def test_cli_catalog_dry_and_live_runs_use_the_same_plan(self, openai):
         descriptions = self.root / 'projects.json'
-        descriptions.write_text(json.dumps([dict(name='Music', note='Audio editing',
+        descriptions.write_text(json.dumps([dict(name='Music', note='Audio editing and remix notes',
                                                  key_people=[dict(name='Alex Rivera')])]))
         (self.root / 'take.txt').write_text('Remix notes from Alex Rivera')
         create = openai.return_value.responses.create
         create.return_value.output_text = json.dumps({'choices': [
-            dict(id='1', project='Music', evidence='project_specific', reason='A collaborator discusses remixing.'),
+            dict(id='1', project='Music', evidence='project_specific', sample_clue='Remix notes',
+                 reason='A collaborator discusses remixing.'),
         ]})
         argv = [str(web_app.SCRIPT), '--projects', '--root', str(self.root), '--descriptions', str(descriptions)]
         dry, live = io.StringIO(), io.StringIO()

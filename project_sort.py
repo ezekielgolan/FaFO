@@ -100,20 +100,28 @@ def clean_reason(text):
     return ' '.join(text.split())[:500].strip() if isinstance(text, str) else ''
 
 
-def spreadsheet_clue_matches(value, excerpt, description):
+def sample_clue_matches(value, excerpt, project):
     def normalize(text):
         return ' '.join(text.casefold().split())
+
+    def phrase_pattern(phrase):
+        return rf'(?<!\w){re.escape(phrase)}(?!\w)'
 
     if not isinstance(value, str) or len(value) > 160:
         return False
     clue = normalize(value)
-    if len(re.findall(r'\b[^\W\d_]+\b', clue)) < 2:
+    work_clue = clue
+    people_terms = {normalize(term) for person in project.get('key_people', [])
+                    for term in [person['name'], *person['aliases'], person['role']] if term}
+    for term in sorted(people_terms, key=lambda term: (-len(term), term)):
+        work_clue = re.sub(phrase_pattern(term), ' ', work_clue)
+    if len(re.findall(r'\b[^\W\d_]+\b', work_clue)) < 2:
         return False
-    pattern = rf'(?<!\w){re.escape(clue)}(?!\w)'
-    return bool(re.search(pattern, normalize(excerpt)) and re.search(pattern, normalize(description)))
+    pattern = phrase_pattern(clue)
+    return bool(re.search(pattern, normalize(excerpt)) and re.search(pattern, normalize(project['description'])))
 
 
-def choose_dry_run_project(row, choices, projects, excerpt=''):
+def choose_dry_run_project(row, choices, projects, excerpt=None):
     """Rank the evidence for each candidate, never the order returned by the model."""
     file_format = Path(row['file']).suffix[1:].lower()
     ranked, no_match = {}, []
@@ -126,17 +134,21 @@ def choose_dry_run_project(row, choices, projects, excerpt=''):
             continue
         if not isinstance(project, str) or project not in projects:
             continue
-        if file_format in SPREADSHEET_FORMATS and (
-            evidence != 'project_specific' or not spreadsheet_clue_matches(
-                choice.get('sample_clue'), excerpt, projects[project]['description']
-            )
-        ):
+        if file_format in SPREADSHEET_FORMATS and evidence != 'project_specific':
             no_match.append('No project-specific clue was verified in both the spreadsheet sample and the catalog.')
+            continue
+        if evidence == 'project_specific' and excerpt is not None and not sample_clue_matches(
+            choice.get('sample_clue'), excerpt, projects[project]
+        ):
+            no_match.append('No clue about the project’s work was verified in both the content sample and the catalog.')
             continue
         if evidence == 'project_specific' and reason and (
             row['content_source'] not in {'stl', 'obj', '3mf'} or clean_reason(choice.get('visual_clue'))
         ):
             rank = 2
+            if excerpt is not None:
+                # Report the check we actually performed, not an inferred relationship.
+                reason = 'A phrase about the project’s work appears in both the content sample and the catalog.'
         elif evidence == 'format_match' and reason:
             clause = clean_reason(choice.get('catalog_clause')).casefold()
             description = ' '.join(projects[project]['description'].split()).casefold()
@@ -199,7 +211,7 @@ def catalog_choices(choices, candidates):
 def dry_run_batch(root, batch, context, client, offset):
     from dry_run_content import image_part, sample_content
 
-    candidates, spreadsheet_excerpts, content = {}, {}, []
+    candidates, text_excerpts, content = {}, {}, []
     for index, row in enumerate(batch, offset + 1):
         sample = sample_content(root / row['file'], client)
         row.update(content_source=sample.source, content_status=sample.status)
@@ -214,16 +226,16 @@ def dry_run_batch(root, batch, context, client, offset):
         file_id = str(index)
         candidates[file_id] = row
         file_format = Path(row['file']).suffix[1:].lower()
-        if file_format in SPREADSHEET_FORMATS:
-            spreadsheet_excerpts[file_id] = sample.text
+        if not sample.images or file_format in SPREADSHEET_FORMATS:
+            text_excerpts[file_id] = sample.text
         content.append({'type': 'input_text', 'text': json.dumps({
             'id': file_id, 'format': file_format, 'excerpt': sample.text,
         })})
         content.extend(image_part(image) for image in sample.images)
     if not candidates:
-        return candidates, spreadsheet_excerpts, None
+        return candidates, text_excerpts, None
     header = {'type': 'input_text', 'text': 'Return JSON choices using these project descriptions:\n' + json.dumps(context)}
-    return candidates, spreadsheet_excerpts, [{'role': 'user', 'content': [header, *content]}]
+    return candidates, text_excerpts, [{'role': 'user', 'content': [header, *content]}]
 
 
 def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, progress=None):
@@ -256,9 +268,11 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
                         'Do not infer missing facts to make a match. For example, generic bank transfers or amounts do not imply '
                         'rental income. A payout memo tied to a known listing or booking could support a rental project. '
                         'If the rationale is only that the sample is consistent with the project, omit that candidate. '
-                        'For XLS, XLSX, CSV and TSV, report only project-specific matches. Quote a distinctive phrase '
-                        'of at least two words that appears verbatim in both the excerpt and the project description in '
-                        'sample_clue. Generic banking terms and amounts are not clues. If none qualifies, return insufficient. '
+                        'For a project-specific match based on a text-only sample, quote a distinctive phrase about the work '
+                        'of at least two words that appears verbatim in both the excerpt and the project description in sample_clue. '
+                        'Never infer a person’s involvement from the catalog alone. A name, alias, or role by itself, even if quoted '
+                        'in both places, is not evidence of the work. If no such phrase exists, omit the project-specific candidate. '
+                        'For XLS, XLSX, CSV and TSV, report only project-specific matches. Generic banking terms and amounts are not clues. '
                         'Use an empty sample_clue for all other candidates. '
                         'Mesh format, triangle count, and generic shape do not establish a project-specific link. '
                         'For a project-specific STL, OBJ or 3MF match, give a visual_clue identifying a distinctive feature '
@@ -284,7 +298,7 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
         if description_only:
             if progress:
                 progress(f'Checking files {i + 1}–{i + len(batch)} of {len(rows)}: sampling contents.')
-            candidates, spreadsheet_excerpts, payload = dry_run_batch(root, batch, context, client, i)
+            candidates, text_excerpts, payload = dry_run_batch(root, batch, context, client, i)
             if progress:
                 progress(f'{len(candidates)} with readable content, {len(batch) - len(candidates)} skipped.')
         else:
@@ -302,7 +316,7 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
                 if description_only:
                     by_id = catalog_choices(choices, candidates)
                     for file_id, row in candidates.items():
-                        choose_dry_run_project(row, by_id[file_id], projects, spreadsheet_excerpts.get(file_id, ''))
+                        choose_dry_run_project(row, by_id[file_id], projects, text_excerpts.get(file_id))
                 else:
                     by_file = {c['file']: c for c in choices}
                     for file_id, row in candidates.items():
