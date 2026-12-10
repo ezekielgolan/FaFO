@@ -13,11 +13,13 @@ from typing import Optional
 
 from flask import Flask, request, jsonify, render_template
 
-from local_jobs import worker_api
+from assessment_downloads import download_blueprint
+from local_jobs import connect, worker_api
 from project_sort import MEMORY, apply_review, plan
 
 app = Flask(__name__)
 app.register_blueprint(worker_api)
+app.register_blueprint(download_blueprint(connect))
 
 WORKSPACE = Path(os.environ.get("WORKSPACE_DIR", "/data/workspace"))
 WORKSPACE.mkdir(parents=True, exist_ok=True)

@@ -77,7 +77,7 @@ Results suggest projects only, not subfolders. `--progress` prints live status i
 
 ## Run approved assessments on your Mac from the workspace
 
-The Mac worker is opt-in. Its fixed tasks are `assessment` (read-only classification) and `assessment-pdf` (render a saved report locally). The workspace cannot supply commands or file paths. Your Mac chooses the input folder, catalog, and report directory and runs its own checkout. By default the worker returns only job status. Reports and logs stay on the Mac. Assessment sends bounded file samples and catalog context to OpenAI using your Mac's `OPENAI_API_KEY`; PDF rendering does not contact OpenAI.
+The Mac worker is opt-in. Its fixed tasks are `assessment` (read-only classification) and `assessment-pdf` (render and upload a saved report). The workspace cannot supply commands or file paths. Your Mac chooses the input folder, catalog, and report directory and runs its own checkout. With only `assessment` approved, the full report and logs stay on the Mac. Assessment sends bounded file samples and catalog context to OpenAI using your Mac's `OPENAI_API_KEY`; PDF rendering does not contact OpenAI.
 
 1. On your Mac, generate a worker token with `openssl rand -hex 32`. Keep it private and set the same value in the workspace's Secrets dashboard as `FAFO_MAC_WORKER_TOKEN`. Do not paste it in chat or put it in a URL. Rotate it in the dashboard to revoke access. Without a valid token, the worker endpoints deny all requests.
 2. From a trusted, up-to-date local checkout with assessment dependencies installed, start the worker once per session. Use the HTTPS origin that serves the workspace app, not the editor URL. The worker prompts for the token without echoing it and polls every 15 seconds while running. Allow Desktop access if macOS asks. Stop it with `Ctrl+C`.
@@ -96,6 +96,16 @@ The Mac worker is opt-in. Its fixed tasks are `assessment` (read-only classifica
    ```
 
 To opt in, add `--share-summary` when starting the updated Mac worker. For future successful runs, the workspace receives counts grouped by allowlisted file type (unrecognized extensions are grouped as `other`) and suggested catalog project name (`null` means unassigned). This shares the catalog labels in use, but never filenames, paths, reasons, samples, catalog descriptions, or logs. Existing reports are not sent retroactively. Read a shared summary from the workspace container with `python local_jobs.py summary <job-id>`; there is no web route to retrieve summaries.
+
+To enable full PDF downloads, update and restart the Mac worker with `--approve assessment-pdf` added to its existing command. This separately authorizes uploading the **full PDF**, including filenames and reasons; aggregate-only sharing does not enable it. From the workspace web container:
+
+```bash
+python local_jobs.py enqueue assessment-pdf <completed-assessment-id>
+python local_jobs.py status
+python local_jobs.py download-link <completed-pdf-job-id>
+```
+
+Prefix the returned path with the same HTTPS workspace origin used by the worker. The PDF is stored outside the upload workspace for up to one hour while it awaits link issuance. The link works for up to 15 minutes and is consumed when you click **Download PDF**. Treat the link as a secret: whoever has it can be the one to redeem it. The workspace drops its PDF copy on redemption or on cleanup after expiry; request a new PDF if needed. Rendering uses the saved assessment without rerunning classification or uploading its JSON or logs.
 
 Repeat queue requests reuse the pending job. A job expires after one day if unclaimed, or after one hour if claimed but not completed. Interrupted jobs are not retried automatically. The queue lives outside the upload workspace and survives app reloads, but is reset when the web container is replaced. Find the local report at `~/fafo-reports/<job-id>/assessment.json`. Share it only if you want the workspace to see file names and classifications.
 

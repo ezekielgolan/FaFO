@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Download FaFO Assessment</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="container">
+    <section class="card" aria-labelledby="downloadTitle">
+      <h1 class="card-title" id="downloadTitle">Download Assessment PDF</h1>
+      <p>Save the report to your device. This link expires and works only once.</p>
+      <div class="action-row">
+        <button type="button" class="btn btn-primary" id="downloadPdf" disabled>Download PDF</button>
+      </div>
+      <p role="status" id="downloadStatus"></p>
+      <noscript>Enable JavaScript to use this download link.</noscript>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='assessment_download.js') }}" type="module"></script>
+</body>
+</html>

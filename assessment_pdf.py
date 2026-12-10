@@ -8,6 +8,7 @@ import unicodedata
 import pymupdf
 
 
+MAX_PDF_BYTES = 8 * 1024 * 1024
 HEADERS = ('#', 'Suggested project', 'Filename', 'Source / status', 'Reason')
 COLUMNS = (30, 150, 315, 105, 436)
 CSS = 'body { margin: 0; color: #17263b; font: 10pt sans-serif; } p { margin: 0; }'

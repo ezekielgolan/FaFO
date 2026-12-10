@@ -1,4 +1,4 @@
-"""Poll a FaFO workspace and run explicitly approved local assessments."""
+"""Poll a FaFO workspace and run explicitly approved local jobs."""
 
 import argparse
 from getpass import getpass
@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -50,9 +51,10 @@ def poll(post, run_task=None, *, run_pdf=None):
     if set(job) != expected_keys or (make_pdf and not is_job_id(job['assessment_id'])):
         raise ValueError('Unexpected job; nothing was run')
     summary = None
+    pdf = None
     try:
         if make_pdf:
-            run_pdf(job['assessment_id'])
+            pdf = run_pdf(job['assessment_id'])
         else:
             summary = run_task(job['id'])
         status = 'succeeded'
@@ -63,7 +65,10 @@ def poll(post, run_task=None, *, run_pdf=None):
     completion = {'id': job['id'], 'status': status}
     if summary is not None:
         completion['summary'] = summary
-    post('complete', completion)
+    if pdf is None:
+        post('complete', completion)
+    else:
+        post('complete', completion, pdf=pdf)
 
 
 def assess(root, catalog, reports, job_id, *, share_summary=False):
@@ -96,10 +101,31 @@ def assess(root, catalog, reports, job_id, *, share_summary=False):
             return summary
 
 
+def render_pdf(reports, assessment_id):
+    if not is_job_id(assessment_id):
+        raise ValueError('Invalid assessment ID')
+    from assessment_pdf import MAX_PDF_BYTES
+
+    report = reports / assessment_id / 'assessment.json'
+    if report.resolve(strict=True) != report or not report.is_file():
+        raise ValueError('Expected a local report, not a redirected path')
+    script = Path(__file__).resolve().with_name('assessment_pdf.py')
+    with TemporaryDirectory() as temp:
+        pdf = Path(temp) / 'assessment.pdf'
+        subprocess.run([sys.executable, str(script), str(report), str(pdf)], stdin=subprocess.DEVNULL,
+                       check=True, timeout=300)
+        with pdf.open('rb') as output:
+            content = output.read(MAX_PDF_BYTES + 1)
+        if len(content) > MAX_PDF_BYTES:
+            raise ValueError('PDF exceeds the upload limit')
+        return content
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', required=True)
-    parser.add_argument('--approve', required=True, choices=['assessment'], help='Approve read-only assessments, including sending file samples to OpenAI')
+    parser.add_argument('--approve', action='append', required=True, choices=['assessment', 'assessment-pdf'],
+                        help='Repeat to approve assessment (samples sent to OpenAI) or assessment-pdf (full PDF uploaded to workspace)')
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--catalog', type=Path, required=True)
     parser.add_argument('--reports', type=Path, required=True)
@@ -119,16 +145,25 @@ def main():
         parser.error('Expected a 64-character lowercase hexadecimal worker token.')
     opener = build_opener(NoRedirect())
 
-    def post(action, body):
-        req = Request(f'{origin}/api/mac-worker/{action}', data=json.dumps(body, separators=(',', ':')).encode(),
-                      headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+    def post(action, body, *, pdf=None):
+        headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+        payload = json.dumps(body, separators=(',', ':')).encode()
+        if pdf is not None:
+            headers.update({'Content-Type': 'application/pdf', 'X-FaFO-Job': body['id']})
+            payload = pdf
+        req = Request(f'{origin}/api/mac-worker/{action}', data=payload, headers=headers)
         with opener.open(req, timeout=10) as response:
             return json.loads(response.read(8192))
 
-    print('Waiting for approved assessment jobs. Press Ctrl+C to stop.', flush=True)
+    def run_assessment(job_id):
+        return assess(root, catalog, reports, job_id, share_summary=args.share_summary)
+
+    print('Waiting for approved jobs. Press Ctrl+C to stop.', flush=True)
     while True:
         try:
-            poll(post, lambda job_id: assess(root, catalog, reports, job_id, share_summary=args.share_summary))
+            poll(post, run_assessment if 'assessment' in args.approve else None,
+                 run_pdf=(lambda assessment_id: render_pdf(reports, assessment_id))
+                 if 'assessment-pdf' in args.approve else None)
         except HTTPError as error:
             if error.code < 500:
                 parser.exit(1, f'Workspace request rejected (HTTP {error.code}); check the workspace URL and token.\n')
