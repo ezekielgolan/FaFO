@@ -8,6 +8,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from zipfile import ZipFile
+
+from dry_run_content import SHEET
 
 import web_app
 from project_sort import MEMORY, apply_review, main, plan
@@ -163,6 +166,41 @@ class FilingTests(unittest.TestCase):
         self.assertIn('files 1–20: invalid candidate response', result['notice'])
         self.assertEqual(result['rows'][0]['reason'], 'AI suggestions unavailable for this batch.')
         self.assertEqual(result['rows'][20]['project'], 'Sound')
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_spreadsheet_requires_a_sampled_project_clue(self, client):
+        (self.root / 'take.txt').unlink()
+        descriptions = self.root / 'projects.json'
+        clause = 'Accepts general-purpose XLSX files.'
+        descriptions.write_text(json.dumps([
+            dict(name='AirBnb', note=f'Host payout records for Cedar Cabin. {clause}'),
+            dict(name='Personal', note='Personal identity and household records.'),
+        ]))
+        workbook = self.root / 'transfers.xlsx'
+        create = client.return_value.responses.create
+        candidate = dict(id='1', project='AirBnb', evidence='project_specific',
+                         reason='The transfers could be rental payments.')
+        for cell, choice, expected in [
+            ('Bank transfer', candidate, ''),
+            ('Bank transfer', dict(candidate, sample_clue='Bank transfer'), ''),
+            ('Bank transfer', dict(candidate, sample_clue='Cedar Cabin'), ''),
+            ('Bank transfer', dict(candidate, evidence='format_match', catalog_clause=clause), ''),
+            ('CEDAR CABIN reservation payout', dict(candidate, sample_clue='Cedar Cabin',
+                                                   reason='This is a payout for a listed property.'), 'AirBnb'),
+        ]:
+            with self.subTest(cell=cell, choice=choice):
+                with ZipFile(workbook, 'w') as archive:
+                    archive.writestr('xl/worksheets/sheet1.xml',
+                                     f'<worksheet xmlns="{SHEET[1:-1]}"><sheetData><row>'
+                                     f'<c t="inlineStr"><is><t>{cell}</t></is></c>'
+                                     '</row></sheetData></worksheet>')
+                create.return_value.output_text = json.dumps(dict(choices=[choice]))
+                row, = plan(self.root, description_file=descriptions)['rows']
+                self.assertEqual(row['project'], expected)
+                self.assertEqual(row['content_status'], 'sampled')
+                self.assertNotIn(cell, row['reason'])
+                self.assertTrue(workbook.is_file())
 
     def test_dry_run_rejects_malformed_key_people(self):
         descriptions = self.root / 'projects.json'
