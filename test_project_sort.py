@@ -318,9 +318,39 @@ class FilingTests(unittest.TestCase):
 
     @patch.dict('os.environ', OPENAI_API_KEY='test')
     @patch('project_sort.OpenAI')
+    def test_adjacent_images_do_not_share_signature_evidence(self, client):
+        import pymupdf
+
+        (self.root / 'take.txt').unlink()
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text('[{"name":"Mural","note":"Commissioned gallery mural"}]')
+        with pymupdf.open() as doc:
+            page = doc.new_page()
+            page.get_pixmap().save(self.root / 'a-photo.jpeg')
+            page.insert_text((20, 40), 'Signed gallery mural 2026')
+            page.get_pixmap().save(self.root / 'b-artwork.png')
+
+        def classify(**kwargs):
+            content = kwargs['input'][0]['content']
+            entries = [json.loads(part['text']) for part in content[1:] if part['type'] == 'input_text']
+            # Simulate a model crediting every id with the signature if it sees the signed artwork.
+            choices = [dict(id=e['id'], project='Mural', evidence='project_specific', reason='Dated mural signature.')
+                       for e in entries] if any(e['format'] == 'png' for e in entries) else []
+            return type('Response', (), {'output_text': json.dumps(dict(choices=choices))})()
+
+        create = client.return_value.responses.create
+        create.side_effect = classify
+        photo, artwork = plan(self.root, description_file=descriptions)['rows']
+        self.assertEqual((photo['project'], artwork['project']), ('', 'Mural'))
+        self.assertNotEqual(photo['reason'], artwork['reason'])
+        self.assertEqual(create.call_count, 2)
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
     def test_dry_run_sends_image_contents_with_anonymous_id(self, client):
         import pymupdf
 
+        (self.root / 'take.txt').unlink()
         descriptions = self.root / 'projects.json'
         descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
         with pymupdf.open() as doc:
