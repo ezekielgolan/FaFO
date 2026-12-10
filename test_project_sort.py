@@ -13,6 +13,42 @@ from project_sort import MEMORY, apply_review, main, plan
 
 
 class FilingTests(unittest.TestCase):
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_dry_run_sends_key_people_as_project_context(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text(json.dumps([
+            dict(name='Sound', note='Audio editing', key_people=[
+                dict(name=' Alex Rivera ', aliases=[' Alex R. '], role=' Sound editor '),
+                dict(name='Jamie Lake'),
+            ]),
+            dict(name='Archive', note='Reference material'),
+        ]))
+        (self.root / 'take.txt').write_text('Notes from Alex Rivera')
+        create = client.return_value.responses.create
+        create.return_value.output_text = '{"choices":[{"id":"1","project":"Sound","reason":"A listed collaborator appears in the sample."}]}'
+        self.assertEqual(plan(self.root, description_file=descriptions)['rows'][0]['project'], 'Sound')
+        kwargs = create.call_args.kwargs
+        header = kwargs['input'][0]['content'][0]['text']
+        projects = json.loads(header.split('\n', 1)[1])['projects']
+        self.assertEqual(projects['Sound']['key_people'], [
+            dict(name='Alex Rivera', aliases=['Alex R.'], role='Sound editor'),
+            dict(name='Jamie Lake', aliases=[], role=''),
+        ])
+        self.assertNotIn('key_people', projects['Archive'])
+        self.assertIn('can be sufficient', kwargs['instructions'])
+        self.assertIn('shared, ambiguous, or incidental', kwargs['instructions'])
+
+    def test_dry_run_rejects_malformed_key_people(self):
+        descriptions = self.root / 'projects.json'
+        for people in [None, 'Alex', ['Alex'], [{}], [dict(name='  ')],
+                       [dict(name='Alex', aliases='A')], [dict(name='Alex', aliases=[123])],
+                       [dict(name='Alex', role=123)]]:
+            with self.subTest(people=people):
+                descriptions.write_text(json.dumps([dict(name='Sound', note='Audio editing', key_people=people)]))
+                with self.assertRaisesRegex(ValueError, 'Sound: .*key_people'):
+                    plan(self.root, use_ai=False, description_file=descriptions)
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

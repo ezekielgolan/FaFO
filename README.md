@@ -46,7 +46,21 @@ python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/pr
 
 Install `openai` and `pymupdf` in the Python environment you use to run this command. For audio and video, install FFmpeg as well (`brew install ffmpeg` on macOS with Homebrew).
 
-With `OPENAI_API_KEY` configured, FaFO sends project names and notes and bounded samples of **file contents** to OpenAI, using numbers instead of filenames. It reads text, samples multiple PDF pages (including page images when no text is found), reads Word `.docx` paragraphs and Excel `.xlsx` cells, and analyzes common image formats. It samples video frames from the first 30 seconds and sends up to 45 seconds of each supported audio file to OpenAI for transcription. Use only test files you’re comfortable sending to OpenAI.
+To register key players, add an optional `key_people` array to a project entry. Each person needs a `name`; `aliases` and `role` are optional:
+
+```json
+{
+  "name": "Drug Policy and Decolonizing Language",
+  "note": "Work on terminology and language in drug policy.",
+  "key_people": [
+    {"name": "Darryl Bickler", "aliases": ["Darryl"], "role": "Collaborator on drug-policy language"}
+  ]
+}
+```
+
+A distinctive name or alias found in the sampled content can be enough when it points to one project and the context doesn't contradict it. A shared, ambiguous, or incidental mention needs other evidence. Existing project entries work without the field.
+
+With `OPENAI_API_KEY` configured, FaFO sends project names, notes, any configured key people, and bounded samples of **file contents** to OpenAI, using numbers instead of filenames. It reads text, samples multiple PDF pages (including page images when no text is found), reads Word `.docx` paragraphs and Excel `.xlsx` cells, and analyzes common image formats. It samples video frames from the first 30 seconds and sends up to 45 seconds of each supported audio file to OpenAI for transcription. Use only test files you’re comfortable sending to OpenAI.
 
 Results suggest projects only, not subfolders. `--progress` prints live status in Terminal while keeping the JSON report separate. A `null` project means unassigned; `content_source` and `content_status` show what FaFO sampled or why it skipped a file. Each result also has a `reason`: a short AI-generated explanation of a match or an abstention, a fixed message for a skipped file, or `null` when no valid explanation was available. These explanations are not the saved **Why here?** corrections. Unsupported, empty, or unreadable files remain unassigned without a filename guess. Check `notice` for AI availability errors before comparing against your expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
 
