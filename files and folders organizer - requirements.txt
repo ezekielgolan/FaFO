@@ -1,2 +1,4 @@
 openai>=2.17.0
 pymupdf>=1.26.0
+Pillow>=12.1.1
+xlrd>=2.0.2

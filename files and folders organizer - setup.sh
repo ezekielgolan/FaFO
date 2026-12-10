@@ -22,6 +22,11 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   brew install ffmpeg
 fi
 
+if ! command -v antiword >/dev/null 2>&1; then
+  echo "antiword not found. Installing legacy Word reader via Homebrew..."
+  brew install antiword
+fi
+
 if ! python3 -c "import openai; import sys; sys.exit(0 if getattr(openai,'OpenAI',None) and openai.__file__ else 1)"; then
   echo "Detected broken openai install; reinstalling with no cache..."
   python3 -m pip uninstall -y openai

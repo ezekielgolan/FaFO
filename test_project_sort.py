@@ -156,6 +156,23 @@ class FilingTests(unittest.TestCase):
 
     @patch.dict('os.environ', OPENAI_API_KEY='test')
     @patch('project_sort.OpenAI')
+    def test_catalog_samples_stl_without_sending_filename_or_moving_it(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text('[{"name":"Prints","note":"Foundation bracket design"}]')
+        mesh = self.root / 'private name.stl'
+        mesh.write_text('solid bracket\nvertex 0 0 0\nvertex 0 5 0\nvertex 5 0 0\nendsolid bracket\n')
+        create = client.return_value.responses.create
+        create.return_value.output_text = '{"choices":[]}'
+        row = plan(self.root, description_file=descriptions)['rows'][0]
+        self.assertEqual((row['content_source'], row['content_status'], row['project']), ('stl', 'sampled', ''))
+        payload = create.call_args.kwargs['input'][0]['content']
+        self.assertIn('STL mesh', json.loads(payload[1]['text'])['excerpt'])
+        self.assertEqual(payload[2]['type'], 'input_image')
+        self.assertNotIn(mesh.name, str(payload))
+        self.assertTrue(mesh.is_file())
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
     def test_cli_exports_reasons_only_for_valid_choices_and_skips(self, client):
         descriptions = self.root / 'projects.json'
         descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')

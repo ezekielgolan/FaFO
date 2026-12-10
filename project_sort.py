@@ -105,6 +105,7 @@ def dry_run_batch(root, batch, context, client, offset):
                 'unsupported': 'This file type is not supported for content sampling.',
                 'empty': 'No usable content was found in the sample.',
                 'unreadable': 'FaFO could not read a content sample from this file.',
+                'reader_missing': 'A required reader is missing. Install the assessment dependencies (including Antiword for .doc).',
             }.get(sample.status)
             continue
         file_id = str(index)

@@ -53,7 +53,9 @@ python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/pr
 
 Omit `--pdf` for JSON only. To make a PDF from an existing assessment without another AI run, use `python3 assessment_pdf.py ~/Desktop/fafo-dry-run.json ~/Desktop/fafo-dry-run.pdf`. Choose a new PDF filename each time; existing files are not overwritten. The PDF groups results by suggested project, with unassigned files last, and includes the source, status, and reason.
 
-Install `openai` and `pymupdf` in the Python environment you use to run this command. For audio and video, install FFmpeg as well (`brew install ffmpeg` on macOS with Homebrew).
+Install the Python readers with `python3 -m pip install -r 'files and folders organizer - requirements.txt'`. For audio and video, install FFmpeg; for legacy Word `.doc` files, install Antiword (`brew install ffmpeg antiword` on macOS with Homebrew, or `sudo apt install ffmpeg antiword` on Debian/Ubuntu).
+
+The assessment also samples STL, OBJ and 3MF mesh vertices (as three orthogonal previews), reads G-code as text, samples legacy `.xls` cells and PowerPoint `.pptx` slide text, and renders GIF frames and self-contained SVG drawing primitives. It does not execute machine instructions, macros, scripts, or linked assets. Generic `.zip` archives are still unsupported. Encrypted, corrupt, or oversized files can still be left unassigned, and a readable sample is not a guarantee of a project match.
 
 To register key players, add an optional `key_people` array to a project entry. Each person needs a `name`; `aliases` and `role` are optional:
 

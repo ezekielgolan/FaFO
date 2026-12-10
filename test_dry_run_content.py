@@ -1,4 +1,5 @@
 import shutil
+import struct
 import subprocess
 import unittest
 import wave
@@ -46,6 +47,86 @@ class DryRunContentTests(unittest.TestCase):
                              '<c t="s"><v>0</v></c><c t="inlineStr"><is><t>Materials</t></is></c>'
                              '</row></sheetData></worksheet>')
         self.assertEqual(sample_content(workbook, self.client).text, 'Foundation | Materials')
+
+    def test_samples_stl_obj_and_3mf_geometry(self):
+        ascii_stl = self.root / 'ascii.stl'
+        ascii_stl.write_text('solid sample\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\n'
+                             'vertex 0 5 0\nvertex 5 0 0\nendloop\nendfacet\nendsolid sample\n')
+        binary_stl = self.root / 'binary.STL'
+        binary_stl.write_bytes(b'solid'.ljust(80) + struct.pack('<I12fH', 1, 0, 0, 1, 0, 0, 0, 0, 5, 0, 5, 0, 0, 0))
+        obj = self.root / 'model.obj'
+        obj.write_text('mtllib missing.mtl\nv 0 0 0\nv 0 5 0\nv 5 0 0\nf 1 2 3\n')
+        model = self.root / 'model.3mf'
+        with ZipFile(model, 'w') as archive:
+            archive.writestr('3D/3dmodel.model', '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+                             '<resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/>'
+                             '<vertex x="0" y="5" z="0"/><vertex x="5" y="0" z="0"/>'
+                             '</vertices></mesh></object></resources></model>')
+        for path in [ascii_stl, binary_stl, obj, model]:
+            with self.subTest(path=path):
+                sample = sample_content(path, self.client)
+                self.assertEqual((sample.status, sample.source), ('sampled', path.suffix.lower()[1:]))
+                self.assertTrue(sample.images[0].startswith(b'\xff\xd8'))
+        binary_stl.write_bytes(b'corrupt')
+        self.assertEqual(sample_content(binary_stl, self.client).status, 'unreadable')
+
+    def test_samples_gcode_and_powerpoint_text(self):
+        gcode = self.root / 'machine.gcode'
+        gcode.write_text('; Foundation bracket\nG1 X10 Y10 E1\n')
+        self.assertIn('Foundation bracket', sample_content(gcode, self.client).text)
+        slides = self.root / 'slides.pptx'
+        with ZipFile(slides, 'w') as archive:
+            for number in (10, 2):
+                archive.writestr(f'ppt/slides/slide{number}.xml', '<p:sld xmlns:p="http://schemas.openxmlformats.org/'
+                                 'presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/'
+                                 f'drawingml/2006/main"><a:t>Slide {number}</a:t></p:sld>')
+        self.assertEqual(sample_content(slides, self.client).text, 'Slide 2\nSlide 10')
+
+    def test_samples_gif_frames_and_svg_artwork(self):
+        from PIL import Image
+
+        gif = self.root / 'motion.gif'
+        frames = [Image.new('RGB', (10, 10), color) for color in ('red', 'green', 'blue')]
+        frames[0].save(gif, save_all=True, append_images=frames[1:], duration=50)
+        sample = sample_content(gif, self.client)
+        self.assertEqual((sample.status, sample.source, len(sample.images)), ('sampled', 'gif', 3))
+        self.assertEqual(len(set(sample.images)), 3)
+        svg = self.root / 'drawing.svg'
+        svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">'
+                       '<title>Foundation bracket</title><rect width="100" height="50" fill="blue"/>'
+                       '<image href="file:///must-not-be-opened.png"/><script>not sampled</script></svg>')
+        sample = sample_content(svg, self.client)
+        self.assertEqual((sample.status, sample.source, sample.text), ('sampled', 'svg', 'Foundation bracket'))
+        self.assertTrue(sample.images[0].startswith(b'\xff\xd8'))
+        with pymupdf.open(stream=sample.images[0], filetype='jpeg') as image:
+            red, green, blue = image[0].get_pixmap().pixel(384, 384)
+            self.assertGreater(blue, max(red, green))
+        svg.write_text('<!DOCTYPE svg><svg/>')
+        self.assertEqual(sample_content(svg, self.client).status, 'unreadable')
+
+    def test_samples_legacy_excel_cells(self):
+        # Minimal BIFF2 workbook: BOF, a LABEL cell, EOF.
+        def record(op, data=b''):
+            return struct.pack('<HH', op, len(data)) + data
+
+        workbook = self.root / 'old.xls'
+        label = b'Foundation bracket'
+        workbook.write_bytes(record(0x0009, struct.pack('<HH', 2, 0x10)) +
+                             record(0x0004, struct.pack('<HH3xB', 0, 0, len(label)) + label) + record(0x000A))
+        self.assertEqual(sample_content(workbook, self.client).text, 'Foundation bracket')
+        workbook.write_bytes(b'corrupt')
+        self.assertEqual(sample_content(workbook, self.client).status, 'unreadable')
+
+    def test_legacy_word_passes_text_and_reports_missing_reader(self):
+        from unittest.mock import patch
+
+        doc = self.root / 'old.doc'
+        doc.touch()
+        with patch('extended_content.subprocess.run', return_value=Mock(stdout=b'Foundation bracket')) as command:
+            self.assertEqual(sample_content(doc, self.client).text, 'Foundation bracket')
+            self.assertEqual(command.call_args.args[0][0], 'antiword')
+        with patch('extended_content.subprocess.run', side_effect=FileNotFoundError(2, 'Missing', 'antiword')):
+            self.assertEqual(sample_content(doc, self.client).status, 'reader_missing')
 
     def test_image_and_failure_statuses(self):
         image = self.root / 'untitled.png'
