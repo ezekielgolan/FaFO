@@ -235,7 +235,10 @@ def main():
     parser.add_argument('--root', type=Path, required=True, help='Folder containing loose test files')
     parser.add_argument('--descriptions', type=Path, required=True, help='JSON array of project names and notes')
     parser.add_argument('--progress', action='store_true', help='Show live batch updates in the terminal')
+    parser.add_argument('--pdf', type=Path, help='Also write a project-sorted PDF to a new file')
     args = parser.parse_args()
+    if args.pdf is not None and (args.pdf.expanduser().exists() or args.pdf.expanduser().is_symlink()):
+        parser.error('--pdf must name a new file')
 
     def report(message):
         print(message, file=sys.stderr, flush=True)
@@ -250,7 +253,17 @@ def main():
                         content_source=row.get('content_source'), content_status=row.get('content_status', 'not_checked'),
                         reason=row.get('reason'))
                    for row in result['rows']]
-    print(json.dumps(dict(suggestions=suggestions, notice=result['notice']), ensure_ascii=False, indent=2))
+    assessment = dict(suggestions=suggestions, notice=result['notice'])
+    print(json.dumps(assessment, ensure_ascii=False, indent=2))
+    if args.pdf is not None:
+        from assessment_pdf import write_assessment_pdf
+
+        try:
+            write_assessment_pdf(assessment, args.pdf)
+        except OSError as exc:
+            parser.error(str(exc))
+        if args.progress:
+            report(f'PDF saved to {args.pdf.expanduser()}')
     return 1 if result['notice'] else 0
 
 

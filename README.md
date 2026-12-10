@@ -48,8 +48,10 @@ For a JSON report with reasons and progress, use the same catalog-based planning
 
 ```bash
 python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/projects.json \
-  --progress > ~/Desktop/fafo-dry-run.json
+  --progress --pdf ~/Desktop/fafo-dry-run.pdf > ~/Desktop/fafo-dry-run.json
 ```
+
+Omit `--pdf` for JSON only. To make a PDF from an existing assessment without another AI run, use `python3 assessment_pdf.py ~/Desktop/fafo-dry-run.json ~/Desktop/fafo-dry-run.pdf`. Choose a new PDF filename each time; existing files are not overwritten. The PDF groups results by suggested project, with unassigned files last, and includes the source, status, and reason.
 
 Install `openai` and `pymupdf` in the Python environment you use to run this command. For audio and video, install FFmpeg as well (`brew install ffmpeg` on macOS with Homebrew).
 
