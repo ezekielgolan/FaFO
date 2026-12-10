@@ -236,26 +236,27 @@ class FilingTests(unittest.TestCase):
     def test_word_document_rejects_a_merely_plausible_commission(self, client):
         (self.root / 'take.txt').unlink()
         descriptions = self.root / 'projects.json'
-        descriptions.write_text(json.dumps([
-            dict(name='Office Art', note='Commission of the Blue Heron mural for the east lobby.'),
-        ]))
+        clause = 'The Blue Heron mural commission brief is a DOCX document.'
+        descriptions.write_text(json.dumps([dict(name='Office Art', note=clause)]))
+        candidate = dict(id='1', project='Office Art', evidence='project_specific', sample_clue='Blue Heron mural',
+                         reason='The document is consistent with the commission.')
         document = self.root / 'vendor.docx'
-        for text, expected in [
-            ('Our artisan workshop makes products to customer specifications.', ''),
-            ('Installation dates for the Blue Heron mural.', 'Office Art'),
+        generic = 'Our artisan workshop makes products to customer specifications.'
+        for text, choice, expected in [
+            (generic, candidate, ''),
+            (generic, dict(candidate, evidence='format_match', catalog_clause=clause, sample_clue=''), ''),
+            ('Installation dates for the Blue Heron mural.', candidate, 'Office Art'),
         ]:
-            with self.subTest(expected=expected):
+            with self.subTest(evidence=choice['evidence'], expected=expected):
                 with ZipFile(document, 'w') as archive:
                     archive.writestr('word/document.xml',
                                      f'<w:document xmlns:w="{WORD[1:-1]}"><w:body><w:p><w:r>'
                                      f'<w:t>{text}</w:t></w:r></w:p></w:body></w:document>')
-                client.return_value.responses.create.return_value.output_text = json.dumps({'choices': [
-                    dict(id='1', project='Office Art', evidence='project_specific', sample_clue='Blue Heron mural',
-                         reason='The document is consistent with the commission.'),
-                ]})
+                client.return_value.responses.create.return_value.output_text = json.dumps({'choices': [choice]})
                 row, = plan(self.root, description_file=descriptions)['rows']
                 self.assertEqual((row['content_source'], row['content_status'], row['project']),
                                  ('docx', 'sampled', expected))
+                self.assertNotEqual(row['reason'], candidate['reason'])
 
     def test_dry_run_rejects_malformed_key_people(self):
         descriptions = self.root / 'projects.json'

@@ -13,6 +13,8 @@ from openai import OpenAI, OpenAIError
 MEMORY = '.fafo-lessons.json'
 SKIP = {'node_modules', '__pycache__'}
 SPREADSHEET_FORMATS = {'xls', 'xlsx', 'csv', 'tsv'}
+WORD_DOCUMENT_FORMATS = {'doc', 'docx'}
+TEXT_EVIDENCE_REQUIRED = SPREADSHEET_FORMATS | WORD_DOCUMENT_FORMATS
 
 
 def visible(p):
@@ -124,6 +126,8 @@ def sample_clue_matches(value, excerpt, project):
 def choose_dry_run_project(row, choices, projects, excerpt=None):
     """Rank the evidence for each candidate, never the order returned by the model."""
     file_format = Path(row['file']).suffix[1:].lower()
+    if file_format in TEXT_EVIDENCE_REQUIRED and excerpt is None:
+        excerpt = ''
     ranked, no_match = {}, []
     for choice in choices:
         project, evidence = choice.get('project'), choice.get('evidence')
@@ -136,6 +140,9 @@ def choose_dry_run_project(row, choices, projects, excerpt=None):
             continue
         if file_format in SPREADSHEET_FORMATS and evidence != 'project_specific':
             no_match.append('No project-specific clue was verified in both the spreadsheet sample and the catalog.')
+            continue
+        if file_format in WORD_DOCUMENT_FORMATS and evidence != 'project_specific':
+            no_match.append('A Word document needs a project-specific clue; its format alone is not evidence.')
             continue
         if evidence == 'project_specific' and excerpt is not None and not sample_clue_matches(
             choice.get('sample_clue'), excerpt, projects[project]
@@ -226,7 +233,7 @@ def dry_run_batch(root, batch, context, client, offset):
         file_id = str(index)
         candidates[file_id] = row
         file_format = Path(row['file']).suffix[1:].lower()
-        if not sample.images or file_format in SPREADSHEET_FORMATS:
+        if not sample.images or file_format in TEXT_EVIDENCE_REQUIRED:
             text_excerpts[file_id] = sample.text
         content.append({'type': 'input_text', 'text': json.dumps({
             'id': file_id, 'format': file_format, 'excerpt': sample.text,
@@ -272,12 +279,13 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
                         'of at least two words that appears verbatim in both the excerpt and the project description in sample_clue. '
                         'Never infer a person’s involvement from the catalog alone. A name, alias, or role by itself, even if quoted '
                         'in both places, is not evidence of the work. If no such phrase exists, omit the project-specific candidate. '
-                        'For XLS, XLSX, CSV and TSV, report only project-specific matches. Generic banking terms and amounts are not clues. '
-                        'Use an empty sample_clue for all other candidates. '
+                        'For DOC, DOCX, XLS, XLSX, CSV and TSV, report only project-specific matches backed by a verified text clue. '
+                        'A generic vendor description, banking terms, or amounts are not clues. '
+                        'Leave sample_clue empty when the candidate does not require a text clue. '
                         'Mesh format, triangle count, and generic shape do not establish a project-specific link. '
                         'For a project-specific STL, OBJ or 3MF match, give a visual_clue identifying a distinctive feature '
                         'visible in the preview and explaining how it matches a described deliverable. '
-                        'For non-spreadsheets, separately return "format_match" when a description explicitly accepts '
+                        'For formats without a text-clue requirement, separately return "format_match" when a description explicitly accepts '
                         'general-purpose files of the detected format, quoting that clause exactly in catalog_clause. Mentioning the format only for a '
                         'specific deliverable is not acceptance of generic files. Include format matches even if another '
                         'project has a specific link. If no candidate is supported, return one entry with "insufficient" and an empty project. '
