@@ -75,6 +75,11 @@ class FilingTests(unittest.TestCase):
         self.assertEqual([row['project'] for row in rows], ['', '', '', 'Music', ''])
         self.assertEqual([row['reason'] for row in rows[:4]], [sample[-1] for sample in samples[:4]])
         self.assertTrue(all((self.root / sample[0]).is_file() for sample in samples))
+        instructions = client.return_value.responses.create.call_args.kwargs['instructions']
+        self.assertIn('name an observed detail in the sample', instructions)
+        self.assertIn('generic bank transfers or amounts do not imply rental income', instructions)
+        self.assertIn('omit that candidate', instructions)
+        self.assertIn('"insufficient" and an empty project', instructions)
 
     @patch.dict('os.environ', OPENAI_API_KEY='test')
     @patch('project_sort.OpenAI')
