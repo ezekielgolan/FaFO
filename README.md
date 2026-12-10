@@ -75,6 +75,27 @@ With `OPENAI_API_KEY` configured, FaFO sends project names, notes, any configure
 
 Results suggest projects only, not subfolders. `--progress` prints live status in Terminal while keeping the JSON report separate. A `null` project means unassigned; `content_source` and `content_status` show what FaFO sampled or why it skipped a file. Each result also has a `reason`: a short AI-generated explanation of a match or an abstention, a fixed message for a skipped file, or `null` when no valid explanation was available. These explanations are not the saved **Why here?** corrections. Unsupported, empty, or unreadable files remain unassigned without a filename guess. Check `notice` for AI availability errors before comparing against your expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
 
+### Compare accepted Office Art references on your Mac
+
+Use clear PNG or JPEG crops from known EGIPH-accepted pieces. Crop just Anna Angelis’s **signature** in one image and just the **“Anna Angelis” Sophia-font sticker** in a separate image; avoid borders and unrelated artwork. Include a few clear examples of genuine variations if available. Put the crops next to `projects.json` in a subfolder such as `office-art-references/`, **outside** the folder being assessed.
+
+In the existing **Anna Angelis - Office Art** entry, keep the `name` and `note` and add this field (use your actual filenames; each list takes one to five crops):
+
+```json
+"office_art_references": {
+  "signature": ["office-art-references/signature-01.png"],
+  "sticker": ["office-art-references/sticker-01.png"]
+}
+```
+
+Install the optional local readers in the same Python environment used to launch the Mac worker:
+
+```bash
+python3 -m pip install opencv-python-headless Pillow
+```
+
+Restart the updated worker with its existing `--catalog` option, or run the read-only `project_sort.py` command above. When this field is present (on one project only), standalone images are checked locally for that project only, and neither reference images, reference paths nor standalone image samples are sent to OpenAI. Other file types continue through the normal AI flow for other projects. A raster image is suggested for Office Art only if both marks match in separate regions of that image; unsupported formats or missing, unclear, or nonmatching marks leave it unassigned. This compares visual patterns against the crops you provide; it does not independently identify a font, authenticate a signature, or establish provenance. Review the suggestions before moving anything.
+
 ## Run approved assessments on your Mac from the workspace
 
 The Mac worker is opt-in. Its fixed tasks are `assessment` (read-only classification) and `assessment-pdf` (render and upload a saved report). The workspace cannot supply commands or file paths. Your Mac chooses the input folder, catalog, and report directory and runs its own checkout. With only `assessment` approved, the full report and logs stay on the Mac. Assessment sends bounded file samples and catalog context to OpenAI using your Mac's `OPENAI_API_KEY`; PDF rendering does not contact OpenAI.

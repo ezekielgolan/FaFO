@@ -10,6 +10,8 @@ from tempfile import NamedTemporaryFile
 
 from openai import OpenAI, OpenAIError
 
+from office_art_references import IMAGE_FORMATS, classify_images, reference_paths
+
 MEMORY = '.fafo-lessons.json'
 SKIP = {'node_modules', '__pycache__'}
 SPREADSHEET_FORMATS = {'xls', 'xlsx', 'csv', 'tsv'}
@@ -83,6 +85,10 @@ def load_descriptions(path):
             raise ValueError(f'{name}: key_people must be an array.')
         if people:
             project['key_people'] = [load_key_person(name, person) for person in people]
+        if 'office_art_references' in record:
+            if any('office_art_references' in other for other in projects.values()):
+                raise ValueError('Only one project can have Office Art references.')
+            project['office_art_references'] = reference_paths(record['office_art_references'], path.resolve().parent)
         projects[name] = project
     return projects
 
@@ -278,6 +284,20 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
                      'filed examples or past corrections. Files without readable content stay unassigned.')
     if not use_ai or not rows or not projects:
         return result
+    ai_rows = rows
+    local_project = next((name for name, project in projects.items() if 'office_art_references' in project), None)
+    if local_project is not None:
+        paths = projects.pop(local_project)['office_art_references']
+        local_rows, ai_rows = [], []
+        for row in rows:
+            target = local_rows if Path(row['file']).suffix.lower() in IMAGE_FORMATS else ai_rows
+            target.append(row)
+        if local_rows:
+            if progress:
+                progress(f'Comparing {len(local_rows)} standalone images against local Office Art references.')
+            classify_images(root, local_rows, local_project, paths)
+        if not ai_rows or not projects:
+            return result
     if not os.getenv('OPENAI_API_KEY'):
         result['notice'] = 'No AI key: choose destinations manually.'
         return result
@@ -321,10 +341,10 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
         context = {'projects': projects, 'corrections': lessons(root)[-60:]}
     client = OpenAI(timeout=45, max_retries=0)
     failed_batches = []
-    for i, batch in file_batches(rows, isolate_images=description_only):
+    for i, batch in file_batches(ai_rows, isolate_images=description_only):
         if description_only:
             if progress:
-                progress(f'Checking files {i + 1}–{i + len(batch)} of {len(rows)}: sampling contents.')
+                progress(f'Checking files {i + 1}–{i + len(batch)} of {len(ai_rows)}: sampling contents.')
             candidates, text_excerpts, payload = dry_run_batch(root, batch, context, client, i)
             if progress:
                 progress(f'{len(candidates)} with readable content, {len(batch) - len(candidates)} skipped.')
