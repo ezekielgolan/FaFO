@@ -67,7 +67,7 @@ To register key players, add an optional `key_people` array to a project entry. 
 }
 ```
 
-A distinctive name or alias found in the sampled content can be enough when it points to one project and the context doesn't contradict it. A shared, ambiguous, or incidental mention needs other evidence. Existing project entries work without the field.
+A name or alias is a clue only when the sample connects the person to project work. An incidental mention in personal paperwork, a generic utility, or a similar-looking image is not enough on its own. Catalog-based filing leaves files unassigned unless the suggestion identifies a concrete project link. Existing project entries work without `key_people`.
 
 With `OPENAI_API_KEY` configured, FaFO sends project names, notes, any configured key people, and bounded samples of **file contents** to OpenAI, using numbers instead of filenames. It reads text, samples multiple PDF pages (including page images when no text is found), reads Word `.docx` paragraphs and Excel `.xlsx` cells, and analyzes common image formats. It samples video frames from the first 30 seconds and sends up to 45 seconds of each supported audio file to OpenAI for transcription. Use only test files you’re comfortable sending to OpenAI.
 
