@@ -15,7 +15,7 @@ from flask import Blueprint, abort, jsonify, request
 
 from assessment_summary import MAX_SUMMARY_BYTES, encode_summary
 
-TASKS = ('assessment',)
+TASKS = ('assessment', 'assessment-pdf')
 LEASE_SECONDS = 3600
 QUEUE_SECONDS = 86400
 worker_api = Blueprint('mac_worker', __name__, url_prefix='/api/mac-worker')

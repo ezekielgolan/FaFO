@@ -27,22 +27,38 @@ def workspace_origin(value):
     return value.rstrip('/')
 
 
-def poll(post, run_task):
-    response = post('claim', {'tasks': ['assessment']})
+def is_job_id(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{32}', value) is not None
+
+
+def poll(post, run_task=None, *, run_pdf=None):
+    tasks = []
+    if run_task is not None:
+        tasks.append('assessment')
+    if run_pdf is not None:
+        tasks.append('assessment-pdf')
+    response = post('claim', {'tasks': tasks})
     if not isinstance(response, dict) or set(response) != {'job'}:
         raise ValueError('Unexpected queue response')
     job = response['job']
     if job is None:
         return
-    if (not isinstance(job, dict) or set(job) != {'id', 'task'} or job['task'] != 'assessment'
-            or not isinstance(job['id'], str) or not re.fullmatch('[0-9a-f]{32}', job['id'])):
+    if not isinstance(job, dict) or job.get('task') not in tasks or not is_job_id(job.get('id')):
+        raise ValueError('Unexpected job; nothing was run')
+    make_pdf = job['task'] == 'assessment-pdf'
+    expected_keys = {'id', 'task', 'assessment_id'} if make_pdf else {'id', 'task'}
+    if set(job) != expected_keys or (make_pdf and not is_job_id(job['assessment_id'])):
         raise ValueError('Unexpected job; nothing was run')
     summary = None
     try:
-        summary = run_task(job['id'])
+        if make_pdf:
+            run_pdf(job['assessment_id'])
+        else:
+            summary = run_task(job['id'])
         status = 'succeeded'
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'Assessment failed ({type(error).__name__}); check the local report directory.', file=sys.stderr, flush=True)
+        print(f'{job["task"]} failed ({type(error).__name__}); check the local report directory.',
+              file=sys.stderr, flush=True)
         status = 'failed'
     completion = {'id': job['id'], 'status': status}
     if summary is not None:
