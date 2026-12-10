@@ -1,5 +1,6 @@
 import io
 import json
+import runpy
 import subprocess
 import sys
 import unittest
@@ -237,6 +238,36 @@ class FilingTests(unittest.TestCase):
             client = web_app.app.test_client()
             for root in ['..', '/tmp', 'missing']:
                 self.assertEqual(client.post('/api/projects/review', json=dict(root=root)).status_code, 400)
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_cli_catalog_dry_and_live_runs_use_the_same_plan(self, openai):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text(json.dumps([dict(name='Music', note='Audio editing',
+                                                 key_people=[dict(name='Alex Rivera')])]))
+        (self.root / 'take.txt').write_text('Remix notes from Alex Rivera')
+        create = openai.return_value.responses.create
+        create.return_value.output_text = json.dumps({'choices': [
+            dict(id='1', project='Music', reason='The sample names a listed collaborator.'),
+        ]})
+        argv = [str(web_app.SCRIPT), '--projects', '--root', str(self.root), '--descriptions', str(descriptions)]
+        dry, live = io.StringIO(), io.StringIO()
+        with patch.object(sys, 'argv', [*argv, '--dry-run']), patch('builtins.input') as confirm, redirect_stdout(dry):
+            runpy.run_path(str(web_app.SCRIPT), run_name='__main__')
+            confirm.assert_not_called()
+        self.assertTrue((self.root / 'take.txt').is_file())
+        self.assertFalse((self.root / MEMORY).exists())
+        with patch.object(sys, 'argv', argv), patch('builtins.input', return_value='y') as confirm, redirect_stdout(live):
+            runpy.run_path(str(web_app.SCRIPT), run_name='__main__')
+            confirm.assert_called_once()
+        self.assertEqual(len(create.call_args_list), 2)
+        self.assertEqual(*create.call_args_list)
+        self.assertIn('Alex Rivera', str(create.call_args.kwargs['input']))
+        self.assertEqual(dry.getvalue(), 'take.txt -> Music/take.txt\n')
+        self.assertEqual(live.getvalue(), dry.getvalue() + 'Moved 1 files.\n')
+        self.assertFalse((self.root / 'take.txt').exists())
+        self.assertEqual((self.root / 'Music/take.txt').read_text(), 'Remix notes from Alex Rivera')
+        self.assertFalse((self.root / MEMORY).exists())
 
     def test_cli_dry_run(self):
         (self.root / 'empty').mkdir()

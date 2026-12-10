@@ -35,9 +35,16 @@ Upload the contents of a parent folder: loose files to sort, plus one folder per
 
 AI suggestions send batches of names, text excerpts, folder lists and examples to OpenAI. Turn suggestions off for manual review. Locally, `python3 "files and folders organizer.py" --projects --root ~/Desktop --dry-run` prints the plan; omit `--dry-run` to confirm moves interactively.
 
-### Description-only test
+### Classify using `projects.json`
 
-Run against a folder of loose test files using a separate JSON file containing a list of `{"name": "Project name", "note": "What belongs in this project"}` entries:
+Pass `--descriptions` to use a catalog with a list of `{"name": "Project name", "note": "What belongs in this project"}` entries. With the same inputs and model, project filing uses the same planner whether or not `--dry-run` is set. Omit `--dry-run` to enable the confirmation prompt; moves still require existing destination folders named exactly as in the catalog.
+
+```bash
+python3 "files and folders organizer.py" --projects --root ~/Desktop/FaFO-test \
+  --descriptions ~/Downloads/projects.json --dry-run
+```
+
+For a JSON report with reasons and progress, use the same catalog-based planning logic through the read-only reporting command:
 
 ```bash
 python3 project_sort.py --root ~/Desktop/FaFO-test --descriptions ~/Downloads/projects.json \
