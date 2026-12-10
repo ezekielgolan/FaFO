@@ -32,7 +32,7 @@ def is_job_id(value):
     return isinstance(value, str) and re.fullmatch('[0-9a-f]{32}', value) is not None
 
 
-def poll(post, run_task=None, *, run_pdf=None):
+def poll(post, run_task=None, *, run_pdf=None, link_ready=None):
     tasks = []
     if run_task is not None:
         tasks.append('assessment')
@@ -66,9 +66,18 @@ def poll(post, run_task=None, *, run_pdf=None):
     if summary is not None:
         completion['summary'] = summary
     if pdf is None:
+        if link_ready is not None and not make_pdf and status == 'succeeded':
+            completion['auto_pdf'] = True
         post('complete', completion)
-    else:
+    elif link_ready is None:
         post('complete', completion, pdf=pdf)
+    else:
+        response = post('complete', completion, pdf=pdf, issue_link=True)
+        path = response.get('download_path') if isinstance(response, dict) else None
+        if isinstance(path, str) and re.fullmatch(r'/assessment-download#[A-Za-z0-9_-]{43}', path):
+            link_ready(job['assessment_id'], path)
+        else:
+            print('PDF uploaded, but no automatic link was returned.', file=sys.stderr, flush=True)
 
 
 def assess(root, catalog, reports, job_id, *, share_summary=False):
@@ -131,7 +140,11 @@ def main():
     parser.add_argument('--reports', type=Path, required=True)
     parser.add_argument('--share-summary', action='store_true',
                         help='Share counts by file type and catalog project (no filenames or paths)')
+    parser.add_argument('--auto-pdf-link', action='store_true',
+                        help='Upload full PDFs after successful assessments and print a single-use link')
     args = parser.parse_args()
+    if args.auto_pdf_link and not {'assessment', 'assessment-pdf'} <= set(args.approve):
+        parser.error('--auto-pdf-link requires --approve assessment and --approve assessment-pdf')
     try:
         origin = workspace_origin(args.workspace)
         root, catalog, reports = [path.expanduser().resolve() for path in (args.root, args.catalog, args.reports)]
@@ -145,12 +158,14 @@ def main():
         parser.error('Expected a 64-character lowercase hexadecimal worker token.')
     opener = build_opener(NoRedirect())
 
-    def post(action, body, *, pdf=None):
+    def post(action, body, *, pdf=None, issue_link=False):
         headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
         payload = json.dumps(body, separators=(',', ':')).encode()
         if pdf is not None:
             headers.update({'Content-Type': 'application/pdf', 'X-FaFO-Job': body['id']})
             payload = pdf
+            if issue_link:
+                headers['X-FaFO-Issue-Link'] = '1'
         req = Request(f'{origin}/api/mac-worker/{action}', data=payload, headers=headers)
         with opener.open(req, timeout=10) as response:
             return json.loads(response.read(8192))
@@ -158,12 +173,16 @@ def main():
     def run_assessment(job_id):
         return assess(root, catalog, reports, job_id, share_summary=args.share_summary)
 
+    def print_link(assessment_id, path):
+        print(f'Private PDF for {assessment_id} (single use, expires in 15 minutes): {origin}{path}', flush=True)
+
     print('Waiting for approved jobs. Press Ctrl+C to stop.', flush=True)
     while True:
         try:
             poll(post, run_assessment if 'assessment' in args.approve else None,
                  run_pdf=(lambda assessment_id: render_pdf(reports, assessment_id))
-                 if 'assessment-pdf' in args.approve else None)
+                 if 'assessment-pdf' in args.approve else None,
+                 link_ready=print_link if args.auto_pdf_link else None)
         except HTTPError as error:
             if error.code < 500:
                 parser.exit(1, f'Workspace request rejected (HTTP {error.code}); check the workspace URL and token.\n')

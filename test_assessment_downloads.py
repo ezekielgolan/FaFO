@@ -72,6 +72,59 @@ class AssessmentDownloadTests(unittest.TestCase):
         with closing(connect()) as db:
             self.assertIsNone(db.execute('SELECT 1 FROM assessment_downloads WHERE job_id=?', (job_id,)).fetchone())
 
+    def test_successful_assessment_automatically_queues_and_links_pdf(self):
+        job_id = enqueue('assessment')
+        source = self.reports / job_id / 'assessment.json'
+        ready = Mock()
+
+        def assess_fixture(target):
+            self.assertEqual(target, job_id)
+            source.parent.mkdir()
+            source.write_text(json.dumps({'suggestions': [{'file': 'sample.stl', 'project': None}]}))
+
+        def post(action, body, *, pdf=None, issue_link=False):
+            if pdf is None:
+                return self.post(action, body)
+            self.assertTrue(issue_link)
+            response = self.client.post('/api/mac-worker/complete', data=pdf, content_type='application/pdf',
+                                        headers={**self.auth, 'X-FaFO-Job': body['id'], 'X-FaFO-Issue-Link': '1'})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            return response.json
+
+        def render(target):
+            self.assertEqual(target, job_id)
+            return render_pdf(self.reports, target)
+
+        poll(post, assess_fixture, run_pdf=render, link_ready=ready)
+        ready.assert_not_called()
+        poll(post, run_pdf=render, link_ready=ready)
+        ready.assert_called_once()
+        target, path = ready.call_args.args
+        self.assertEqual(target, job_id)
+        route, token = path.split('#')
+        with closing(connect()) as db:
+            row = db.execute('''SELECT expires, token_hash FROM assessment_downloads JOIN assessment_pdf_jobs
+                                USING (job_id) WHERE assessment_id=?''', (job_id,)).fetchone()
+        self.assertNotEqual(row['token_hash'], token)
+        self.assertLessEqual(row['expires'] - int(time.time()), LINK_TTL)
+        self.assertEqual(self.client.post(route, data='A' * 43).status_code, 410)
+        response = self.client.post(route, data=token)
+        self.assertEqual(response.status_code, 200)
+        with pymupdf.open(stream=response.data, filetype='pdf') as doc:
+            self.assertIn('sample.stl', doc[0].get_text())
+        self.assertEqual(self.client.post(route, data=token).status_code, 410)
+        self.assertTrue(source.is_file())
+
+    def test_failed_assessment_does_not_queue_pdf(self):
+        enqueue('assessment')
+        render = Mock()
+        ready = Mock()
+        poll(self.post, Mock(side_effect=ValueError), run_pdf=render, link_ready=ready)
+        self.assertEqual(self.post('claim', {'tasks': ['assessment-pdf']}), {'job': None})
+        render.assert_not_called()
+        ready.assert_not_called()
+
     def test_multilingual_report_fits_worker_upload_limit(self):
         folder = self.reports / self.assessment_id
         folder.mkdir()

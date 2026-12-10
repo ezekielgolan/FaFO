@@ -107,6 +107,8 @@ python local_jobs.py download-link <completed-pdf-job-id>
 
 Prefix the returned path with the same HTTPS workspace origin used by the worker. The PDF is stored outside the upload workspace for up to one hour while it awaits link issuance. The link works for up to 15 minutes and is consumed when you click **Download PDF**. Treat the link as a secret: whoever has it can be the one to redeem it. The workspace drops its PDF copy on redemption or on cleanup after expiry; request a new PDF if needed. Rendering uses the saved assessment without rerunning classification or uploading its JSON or logs.
 
+For automatic links, restart the updated Mac worker with both `--approve assessment` and `--approve assessment-pdf`, plus `--auto-pdf-link`. Each successful assessment queues its PDF automatically, and the worker prints the single-use link in the Mac Terminal after upload. Open it within 15 minutes. This opts in to uploading full reports, including filenames and reasons, for future assessments. For an existing report, queue just its PDF as shown above; a worker in automatic mode will print that link too, without rescanning.
+
 Repeat queue requests reuse the pending job. A job expires after one day if unclaimed, or after one hour if claimed but not completed. Interrupted jobs are not retried automatically. The queue lives outside the upload workspace and survives app reloads, but is reset when the web container is replaced. Find the local report at `~/fafo-reports/<job-id>/assessment.json`. Share it only if you want the workspace to see file names and classifications.
 
 ## macOS background watcher

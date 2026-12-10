@@ -105,10 +105,13 @@ def complete():
     if (request.content_length or 0) > MAX_SUMMARY_BYTES + 16 * 1024:
         abort(413)
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) not in ({'id', 'status'}, {'id', 'status', 'summary'}):
+    if not isinstance(data, dict) or not {'id', 'status'} <= data.keys() <= {'id', 'status', 'summary', 'auto_pdf'}:
         abort(400)
     job_id, status = data['id'], data['status']
     if not isinstance(job_id, str) or not re.fullmatch('[0-9a-f]{32}', job_id) or status not in ('succeeded', 'failed'):
+        abort(400)
+    auto_pdf = 'auto_pdf' in data
+    if auto_pdf and (data['auto_pdf'] is not True or status != 'succeeded'):
         abort(400)
     encoded = None
     if 'summary' in data:
@@ -122,17 +125,22 @@ def complete():
     with closing(connect()) as db, db:
         expire(db, now)
         job = db.execute("SELECT task FROM jobs WHERE id=? AND status='running'", (job_id,)).fetchone()
-        if job is not None and job['task'] != 'assessment' and (encoded is not None or status == 'succeeded'):
+        if job is not None and job['task'] != 'assessment' and status == 'succeeded':
             abort(400)
         if not db.execute("UPDATE jobs SET status=? WHERE id=? AND status='running'", (status, job_id)).rowcount:
             return jsonify(error='Job is not running'), 409
         if encoded is not None:
             db.execute('INSERT INTO assessment_summaries VALUES (?, ?)', (job_id, encoded))
+        if auto_pdf:
+            pdf_id = uuid4().hex
+            db.execute("INSERT INTO jobs VALUES (?, 'assessment-pdf', 'queued', ?)", (pdf_id, now + QUEUE_SECONDS))
+            db.execute('INSERT INTO assessment_pdf_jobs VALUES (?, ?)', (pdf_id, job_id))
     return jsonify(status=status)
 
 
 def complete_pdf():
     job_id = request.headers.get('X-FaFO-Job', '')
+    auto_link = request.headers.get('X-FaFO-Issue-Link') == '1'
     if not re.fullmatch('[0-9a-f]{32}', job_id):
         abort(400)
     if (request.content_length or 0) > MAX_PDF_BYTES:
@@ -150,6 +158,10 @@ def complete_pdf():
             return jsonify(error='PDF job is not running'), 409
         db.execute('INSERT INTO assessment_downloads (job_id, pdf, expires) VALUES (?, ?, ?)',
                    (job_id, pdf, now + UPLOAD_TTL))
+        if auto_link:
+            response = jsonify(status='succeeded', download_path=issue_link(db, job_id, now))
+            response.headers['Cache-Control'] = 'no-store'
+            return response
     return jsonify(status='succeeded')
 
 
