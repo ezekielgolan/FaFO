@@ -113,7 +113,51 @@ class FilingTests(unittest.TestCase):
             row, = plan(self.root, description_file=descriptions)['rows']
             self.assertEqual(row['project'], '')
         self.assertIn('compare the sample against every project description', create.call_args.kwargs['instructions'])
+        schema = create.call_args.kwargs['text']['format']
+        self.assertTrue(schema['strict'])
+        candidate = schema['schema']['properties']['choices']['items']
+        self.assertIn('id', candidate['required'])
+        self.assertEqual(candidate['properties']['evidence']['enum'], ['project_specific', 'format_match', 'insufficient'])
         self.assertTrue(mesh.is_file())
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_catalog_ranks_valid_candidates_even_when_one_omits_its_id(self, client):
+        descriptions = self.root / 'projects.json'
+        clause = 'Accepts general-purpose STL files.'
+        descriptions.write_text(json.dumps([
+            dict(name='LSZ-Solid', note='Designs the playground canopy.'),
+            dict(name='3D printing', note=clause),
+        ]))
+        (self.root / 'take.txt').unlink()
+        (self.root / 'mesh.stl').write_text('solid bracket\nvertex 0 0 0\nvertex 0 5 0\nvertex 5 0 0\nendsolid bracket\n')
+        choices = [dict(project='LSZ-Solid', evidence='project_specific', reason='A stray candidate.'),
+                   dict(id='1', project='LSZ-Solid', evidence='project_specific', reason='It is an STL.'),
+                   dict(id=1, project='3D printing', evidence='format_match', catalog_clause=clause,
+                        reason='The catalog accepts generic STL files.')]
+        client.return_value.responses.create.return_value.output_text = json.dumps(dict(choices=choices))
+        result = plan(self.root, description_file=descriptions)
+        row, = result['rows']
+        self.assertEqual((result['notice'], row['project']), ('', '3D printing'))
+
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_catalog_explains_bad_batch_and_continues(self, client):
+        descriptions = self.root / 'projects.json'
+        descriptions.write_text('[{"name":"Sound","note":"Audio editing"}]')
+        for i in range(20):
+            (self.root / f'sample-{i:02}.txt').write_text('Sound editing')
+        create = client.return_value.responses.create
+        create.side_effect = [
+            type('Response', (), {'output_text': '{"choices": {}}'})(),
+            type('Response', (), {'output_text': '{"choices":[{"id":"21","project":"Sound",'
+                                               '"evidence":"project_specific","reason":"An intro remix."}]}'})(),
+        ]
+        result = plan(self.root, description_file=descriptions)
+        self.assertEqual(create.call_count, 2)
+        self.assertIn('files 1–20: invalid candidate response', result['notice'])
+        self.assertEqual(result['rows'][0]['reason'], 'AI suggestions unavailable for this batch.')
+        self.assertEqual(result['rows'][20]['project'], 'Sound')
 
     def test_dry_run_rejects_malformed_key_people(self):
         descriptions = self.root / 'projects.json'
