@@ -76,6 +76,45 @@ class FilingTests(unittest.TestCase):
         self.assertEqual([row['reason'] for row in rows[:4]], [sample[-1] for sample in samples[:4]])
         self.assertTrue(all((self.root / sample[0]).is_file() for sample in samples))
 
+    @patch.dict('os.environ', OPENAI_API_KEY='test')
+    @patch('project_sort.OpenAI')
+    def test_catalog_compares_stl_candidates_regardless_of_order(self, client):
+        descriptions = self.root / 'projects.json'
+        clause = 'Accepts general-purpose STL files.'
+        descriptions.write_text(json.dumps([
+            dict(name='LSZ-Solid', note='Designs the Green Architecture Playground canopy.'),
+            dict(name='3D printing', note=clause),
+            dict(name='Fabrication', note=clause),
+        ]))
+        (self.root / 'take.txt').unlink()
+        mesh = self.root / 'gallery.stl'
+        mesh.write_text('solid bracket\nvertex 0 0 0\nvertex 0 5 0\nvertex 5 0 0\nendsolid bracket\n')
+        generic = dict(id='1', project='3D printing', evidence='format_match', catalog_clause=clause,
+                       reason='The catalog explicitly accepts general-purpose STL files.')
+        unsupported = dict(id='1', project='LSZ-Solid', evidence='project_specific',
+                           reason='The excerpt mentions a binary STL mesh file, consistent with 3D design and printing work.')
+        specific = dict(unsupported, visual_clue='A distinctive canopy layout matching the playground design.',
+                        reason='The preview shows the distinctive playground canopy layout.')
+        create = client.return_value.responses.create
+        for candidates, expected in [([generic, unsupported], generic), ([unsupported, generic], generic),
+                                     ([specific, generic], specific), ([generic, specific], specific)]:
+            with self.subTest(candidates=candidates):
+                create.return_value.output_text = json.dumps(dict(choices=candidates))
+                row, = plan(self.root, description_file=descriptions)['rows']
+                self.assertEqual((row['project'], row['reason']), (expected['project'], expected['reason']))
+        other_format_match = dict(generic, project='Fabrication')
+        for candidates in ([generic, other_format_match], [other_format_match, generic]):
+            create.return_value.output_text = json.dumps(dict(choices=candidates))
+            row, = plan(self.root, description_file=descriptions)['rows']
+            self.assertEqual((row['project'], row['reason']),
+                             ('', 'Equally supported matches: 3D printing, Fabrication.'))
+        for invalid_clause in ('Accepts general-purpose OBJ files.', 'files.'):
+            create.return_value.output_text = json.dumps(dict(choices=[dict(generic, catalog_clause=invalid_clause)]))
+            row, = plan(self.root, description_file=descriptions)['rows']
+            self.assertEqual(row['project'], '')
+        self.assertIn('compare the sample against every project description', create.call_args.kwargs['instructions'])
+        self.assertTrue(mesh.is_file())
+
     def test_dry_run_rejects_malformed_key_people(self):
         descriptions = self.root / 'projects.json'
         for people in [None, 'Alex', ['Alex'], [{}], [dict(name='  ')],
@@ -150,7 +189,7 @@ class FilingTests(unittest.TestCase):
         image_row = plan(self.root, description_file=descriptions)['rows'][0]
         self.assertEqual((image_row['project'], image_row['content_source']), ('Sound', 'image'))
         content = create.call_args.kwargs['input'][0]['content']
-        self.assertEqual(json.loads(content[1]['text']), dict(id='1', excerpt=''))
+        self.assertEqual(json.loads(content[1]['text']), dict(id='1', format='png', excerpt=''))
         self.assertTrue(content[2]['image_url'].startswith('data:image/jpeg;base64,'))
         self.assertNotIn('misleading.png', str(content))
 
@@ -246,7 +285,7 @@ class FilingTests(unittest.TestCase):
         self.assertEqual(json.loads(header['text'].split('\n', 1)[1]), {
             'projects': {'Sound': {'description': 'Audio editing', 'folders': ['']}},
         })
-        self.assertEqual(json.loads(evidence['text']), dict(id='1', excerpt='Intro remix'))
+        self.assertEqual(json.loads(evidence['text']), dict(id='1', format='txt', excerpt='Intro remix'))
         self.assertNotIn('take.txt', str(create.call_args.kwargs['input']))
         self.assertTrue((self.root / 'take.txt').is_file())
 
