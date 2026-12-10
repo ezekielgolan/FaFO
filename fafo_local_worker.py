@@ -12,6 +12,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from assessment_summary import encode_summary, summarize
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -35,16 +37,20 @@ def poll(post, run_task):
     if (not isinstance(job, dict) or set(job) != {'id', 'task'} or job['task'] != 'assessment'
             or not isinstance(job['id'], str) or not re.fullmatch('[0-9a-f]{32}', job['id'])):
         raise ValueError('Unexpected job; nothing was run')
+    summary = None
     try:
-        run_task(job['id'])
+        summary = run_task(job['id'])
         status = 'succeeded'
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f'Assessment failed ({type(error).__name__}); check the local report directory.', file=sys.stderr, flush=True)
         status = 'failed'
-    post('complete', {'id': job['id'], 'status': status})
+    completion = {'id': job['id'], 'status': status}
+    if summary is not None:
+        completion['summary'] = summary
+    post('complete', completion)
 
 
-def assess(root, catalog, reports, job_id):
+def assess(root, catalog, reports, job_id, *, share_summary=False):
     script = Path(__file__).resolve().with_name('project_sort.py')
     folder = reports / job_id
     folder.mkdir(mode=0o700)
@@ -61,6 +67,17 @@ def assess(root, catalog, reports, job_id):
         json.dump(result, report, ensure_ascii=False, indent=2)
     raw_output.unlink()
     print(f'Assessment saved to {folder / "assessment.json"}', flush=True)
+    if share_summary:
+        from project_sort import load_descriptions
+
+        try:
+            names = {name: name for name in load_descriptions(catalog)}
+            summary = summarize(result['suggestions'], names)
+            encode_summary(summary)
+        except (KeyError, TypeError, OSError, ValueError):
+            print('Summary not shared: could not build a valid aggregate.', file=sys.stderr, flush=True)
+        else:
+            return summary
 
 
 def main():
@@ -70,6 +87,8 @@ def main():
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--catalog', type=Path, required=True)
     parser.add_argument('--reports', type=Path, required=True)
+    parser.add_argument('--share-summary', action='store_true',
+                        help='Share counts by file type and catalog project (no filenames or paths)')
     args = parser.parse_args()
     try:
         origin = workspace_origin(args.workspace)
@@ -85,7 +104,7 @@ def main():
     opener = build_opener(NoRedirect())
 
     def post(action, body):
-        req = Request(f'{origin}/api/mac-worker/{action}', data=json.dumps(body).encode(),
+        req = Request(f'{origin}/api/mac-worker/{action}', data=json.dumps(body, separators=(',', ':')).encode(),
                       headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
         with opener.open(req, timeout=10) as response:
             return json.loads(response.read(8192))
@@ -93,7 +112,7 @@ def main():
     print('Waiting for approved assessment jobs. Press Ctrl+C to stop.', flush=True)
     while True:
         try:
-            poll(post, lambda job_id: assess(root, catalog, reports, job_id))
+            poll(post, lambda job_id: assess(root, catalog, reports, job_id, share_summary=args.share_summary))
         except HTTPError as error:
             if error.code < 500:
                 parser.exit(1, f'Workspace request rejected (HTTP {error.code}); check the workspace URL and token.\n')

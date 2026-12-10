@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 import hmac
+import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,8 @@ import time
 from uuid import uuid4
 
 from flask import Blueprint, abort, jsonify, request
+
+from assessment_summary import MAX_SUMMARY_BYTES, encode_summary
 
 TASKS = ('assessment',)
 LEASE_SECONDS = 3600
@@ -26,6 +29,9 @@ def connect():
     db.execute('''CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, task TEXT NOT NULL, status TEXT NOT NULL,
         deadline INTEGER NOT NULL
+    )''')
+    db.execute('''CREATE TABLE IF NOT EXISTS assessment_summaries (
+        job_id TEXT PRIMARY KEY, summary TEXT NOT NULL
     )''')
     return db
 
@@ -76,18 +82,30 @@ def claim():
 
 @worker_api.post('/complete')
 def complete():
+    if (request.content_length or 0) > MAX_SUMMARY_BYTES + 16 * 1024:
+        abort(413)
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {'id', 'status'}:
+    if not isinstance(data, dict) or set(data) not in ({'id', 'status'}, {'id', 'status', 'summary'}):
         abort(400)
     job_id, status = data['id'], data['status']
     if not isinstance(job_id, str) or not re.fullmatch('[0-9a-f]{32}', job_id) or status not in ('succeeded', 'failed'):
         abort(400)
+    encoded = None
+    if 'summary' in data:
+        if status != 'succeeded':
+            abort(400)
+        try:
+            encoded = encode_summary(data['summary'])
+        except ValueError:
+            abort(400)
     now = int(time.time())
     with closing(connect()) as db, db:
         expire(db, now)
         if not db.execute("UPDATE jobs SET status=? WHERE id=? AND status='running'", (status, job_id)).rowcount:
             return jsonify(error='Job is not running'), 409
-        return jsonify(status=status)
+        if encoded is not None:
+            db.execute('INSERT INTO assessment_summaries VALUES (?, ?)', (job_id, encoded))
+    return jsonify(status=status)
 
 
 def main():
@@ -96,9 +114,17 @@ def main():
     add = commands.add_parser('enqueue')
     add.add_argument('task', choices=TASKS)
     commands.add_parser('status')
+    summary = commands.add_parser('summary', help='Read aggregate results for a completed job')
+    summary.add_argument('job_id')
     args = parser.parse_args()
     if args.command == 'enqueue':
         print(enqueue(args.task))
+    elif args.command == 'summary':
+        with closing(connect()) as db:
+            row = db.execute('SELECT summary FROM assessment_summaries WHERE job_id=?', (args.job_id,)).fetchone()
+        if row is None:
+            parser.exit(1, 'No summary was shared for this job.\n')
+        print(json.dumps(json.loads(row['summary']), ensure_ascii=False, indent=2))
     else:
         with closing(connect()) as db, db:
             expire(db, int(time.time()))

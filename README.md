@@ -77,7 +77,7 @@ Results suggest projects only, not subfolders. `--progress` prints live status i
 
 ## Run approved assessments on your Mac from the workspace
 
-The Mac worker is opt-in. The only available task is `assessment`, the existing read-only FaFO assessment. The workspace can request it by name; it cannot pass commands, arguments, or paths. Your Mac chooses the input folder and catalog, runs its own checkout, and returns only job status. Reports and logs stay on the Mac. Assessment still sends bounded file samples and catalog context to OpenAI and uses your Mac's `OPENAI_API_KEY`.
+The Mac worker is opt-in. The only available task is `assessment`, the existing read-only FaFO assessment. The workspace can request it by name; it cannot pass commands, arguments, or paths. Your Mac chooses the input folder and catalog and runs its own checkout. By default the worker returns only job status. Reports and logs stay on the Mac. Assessment still sends bounded file samples and catalog context to OpenAI and uses your Mac's `OPENAI_API_KEY`.
 
 1. On your Mac, generate a worker token with `openssl rand -hex 32`. Keep it private and set the same value in the workspace's Secrets dashboard as `FAFO_MAC_WORKER_TOKEN`. Do not paste it in chat or put it in a URL. Rotate it in the dashboard to revoke access. Without a valid token, the worker endpoints deny all requests.
 2. From a trusted, up-to-date local checkout with assessment dependencies installed, start the worker once per session. Use the HTTPS origin that serves the workspace app, not the editor URL. The worker prompts for the token without echoing it and polls every 15 seconds while running. Allow Desktop access if macOS asks. Stop it with `Ctrl+C`.
@@ -94,6 +94,8 @@ The Mac worker is opt-in. The only available task is `assessment`, the existing 
    python local_jobs.py enqueue assessment
    python local_jobs.py status
    ```
+
+To opt in, add `--share-summary` when starting the updated Mac worker. For future successful runs, the workspace receives counts grouped by allowlisted file type (unrecognized extensions are grouped as `other`) and suggested catalog project name (`null` means unassigned). This shares the catalog labels in use, but never filenames, paths, reasons, samples, catalog descriptions, or logs. Existing reports are not sent retroactively. Read a shared summary from the workspace container with `python local_jobs.py summary <job-id>`; there is no web route to retrieve summaries.
 
 Repeat queue requests reuse the pending job. A job expires after one day if unclaimed, or after one hour if claimed but not completed. Interrupted jobs are not retried automatically. The queue lives outside the upload workspace and survives app reloads, but is reset when the web container is replaced. Find the local report at `~/fafo-reports/<job-id>/assessment.json`. Share it only if you want the workspace to see file names and classifications.
 
