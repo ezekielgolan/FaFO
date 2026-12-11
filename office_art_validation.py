@@ -26,7 +26,22 @@ def contains_exact_crop(photo, crop):
     raise ValueError('Cannot establish independence for this repetitive crop; use a distinct reference.')
 
 
-def validate_offline(catalog, cases):
+def write_overlay(photo, target, signature):
+    """Number automatic candidates on the same sampled pixel grid as the matcher."""
+    from PIL import Image, ImageDraw
+
+    image = Image.fromarray(read_gray(photo)).convert('RGB')
+    draw = ImageDraw.Draw(image)
+    for index, box in enumerate(signature['candidate_boxes'], 1):
+        color = ('lime' if tuple(box) == tuple(signature.get('matched_box', ())) else
+                 'magenta' if tuple(box) == tuple(signature.get('closest_box', ())) else 'orange')
+        draw.rectangle(box, outline=color, width=2)
+        draw.text((box[0], box[1]), str(index), fill='white', stroke_width=1, stroke_fill='black')
+    with target.open('xb') as out:
+        image.save(out, format='PNG')
+
+
+def validate_offline(catalog, cases, *, signature_crops=None, inspect_dir=None):
     from project_sort import load_descriptions
 
     projects = load_descriptions(catalog)
@@ -45,10 +60,29 @@ def validate_offline(catalog, cases):
     matcher = ReferenceMatcher(paths)
     expectations = {'positive': (True, True, True), 'signature_only': (True, False, False),
                     'negative': (False, False, False)}
+    crops = {label: read_gray(path) for label, path in (signature_crops or {}).items()}
+    if inspect_dir is not None:
+        inspect_dir = inspect_dir.expanduser()
+        inspect_dir.mkdir(mode=0o700, exist_ok=False)
     results = {}
     for label, photo in cases.items():
-        assigned, checks, status = matcher.compare(photo)
+        assigned, checks, status = matcher.compare(photo, inspect_signature=True)
         outcome = tuple(checks[mark]['status'] == 'passed' for mark in MARKS) + (assigned,)
-        results[label] = {'passed': status == 'sampled' and outcome == expectations[label],
-                          'suggested_project': name if assigned else None, 'checks': checks}
+        sig, sticker = checks['signature'], checks['sticker']
+        row = results[label] = {
+            'passed': status == 'sampled' and outcome == expectations[label]
+                      and (sticker['ocr'] == 'passed') == (label == 'positive'),
+            'suggested_project': name if assigned else None, 'checks': checks,
+            'stages': {'ocr': sticker['ocr'], 'lettering': sticker['lettering'],
+                       'signature_localization': sig.get('localization', 'not_checked'),
+                       'stroke_match': sig.get('stroke_match', 'not_checked'),
+                       'region_separation': checks['separate_regions']['status']},
+        }
+        if label in crops:
+            # Isolated from automatic results, region separation, and the case exit status.
+            row['supplied_crop_only'] = (matcher.matchers['signature'].compare_known_crop(crops[label])
+                                         if 'signature' in matcher.matchers else
+                                         {'status': 'not_checked', 'reason': matcher.errors['signature']})
+        if inspect_dir is not None and sig['image_size'] is not None:
+            write_overlay(photo, inspect_dir / (label + '.png'), sig)
     return {'passed': all(row['passed'] for row in results.values()), 'cases': results}

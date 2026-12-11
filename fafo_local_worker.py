@@ -92,6 +92,11 @@ def run_offline_test(argv):
                         help='Test photo expected to match only the signature crop.')
     parser.add_argument('--negative', type=Path, required=True,
                         help='Test photo expected to match neither crop.')
+    parser.add_argument('--inspect-dir', type=Path, metavar='NEW_LOCAL_FOLDER',
+                        help='Save numbered candidate-region overlays to a new private local folder.')
+    parser.add_argument('--signature-crop', metavar=('CASE', 'PHOTO'), nargs=2, action='append', default=[],
+                        help='Compare a known signature crop separately (case: positive, signature-only, or negative). '
+                             'Repeat for other cases. Diagnostic only; never affects the result.')
     parser.add_argument('--independent-references', action='store_true', required=True,
                         help='Required attestation that the reference crops were not taken from any of these test '
                              'photos. This is your own statement: the check only rejects byte-identical cases and '
@@ -108,7 +113,13 @@ def run_offline_test(argv):
             raise ValueError('--catalog must name a catalog JSON file.')
         cases = offline_case_paths({name: getattr(args, name) for name in OFFLINE_CASES}, RASTER)
         reject_duplicate_cases(cases)
-        result = validate_offline(catalog, cases)
+        crops = {}
+        for label, path in args.signature_crop:
+            case = label.replace('-', '_')
+            if case not in cases or case in crops:
+                raise ValueError('--signature-crop needs one of positive, signature-only, negative, at most once each.')
+            crops[case] = Path(path).expanduser().resolve(strict=True)
+        result = validate_offline(catalog, cases, signature_crops=crops, inspect_dir=args.inspect_dir)
         if (not isinstance(result, dict) or set(result) != {'cases', 'passed'}
                 or not isinstance(result['cases'], dict) or not isinstance(result['passed'], bool)):
             raise ValueError('The offline Office Art check returned an unexpected result.')

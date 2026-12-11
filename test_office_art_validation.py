@@ -1,7 +1,6 @@
 """Integration checks with invented marks, not genuine handwriting or Sofia samples."""
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -34,7 +33,82 @@ class IntegrationTests(unittest.TestCase):
             self.assertFalse(assigned)
             self.assertEqual(checks['separate_regions']['status'], 'uncertain')
 
-    @unittest.skipUnless(cv2 is not None and shutil.which('tesseract'), 'requires OpenCV and local Tesseract')
+    @unittest.skipUnless(cv2 is not None, 'requires OpenCV')
+    def test_passing_supplied_crop_never_changes_assignment_or_exit_status(self):
+        from office_art_validation import validate_offline
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            photo = base / 'case.png'
+            cv2.imwrite(str(photo), np.full((120, 180), 245, np.uint8))
+            matcher = Mock()
+            matcher.matchers = {'signature': Mock()}
+            matcher.matchers['signature'].compare_known_crop.return_value = {'status': 'matched'}
+            sig = {'status': 'uncertain', 'candidate_boxes': [(20, 20, 70, 40)], 'image_size': [180, 120],
+                   'localization': 'candidates_found', 'stroke_match': 'uncertain'}
+            checks = {'signature': sig, 'sticker': {'status': 'passed', 'ocr': 'passed', 'lettering': 'passed'},
+                      'separate_regions': {'status': 'uncertain'}}
+            matcher.compare.return_value = (False, checks, 'sampled')
+            cases = {key: photo for key in ('positive', 'signature_only', 'negative')}
+            projects = {'Art': {'office_art_references': {'signature': [], 'sticker': []}}}
+            dest = base / 'diagnostics'
+            with patch('project_sort.load_descriptions', return_value=projects), \
+                    patch('office_art_validation.ReferenceMatcher', return_value=matcher):
+                result = validate_offline(base / 'catalog', cases, signature_crops={'positive': photo}, inspect_dir=dest)
+            self.assertFalse(result['passed'])
+            row = result['cases']['positive']
+            self.assertIsNone(row['suggested_project'])
+            self.assertFalse(row['passed'])
+            self.assertEqual(row['supplied_crop_only']['status'], 'matched')
+            self.assertEqual(row['stages']['stroke_match'], 'uncertain')
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+            overlay = cv2.imread(str(dest / 'positive.png'))
+            self.assertEqual(overlay.shape[:2], (120, 180))
+            self.assertGreater(int(overlay[40, 60].max()) - int(overlay[40, 60].min()), 100)
+
+    @unittest.skipUnless(cv2 is not None, 'requires OpenCV')
+    def test_offline_cases_with_recorded_word_geometry(self):
+        from office_art_validation import validate_offline
+        from test_office_art_sticker import sticker_image, sticker_words
+        from test_office_art_signature import scribble
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            signature = scribble(7)
+            cv2.imwrite(str(base / 'sig.png'), signature)
+            cv2.imwrite(str(base / 'label.png'), sticker_image(1, 2, 246))
+            catalog = base / 'catalog.json'
+            catalog.write_text(json.dumps([dict(name='Anna Angelis - Office Art', note='Requires two marks.',
+                office_art_references=dict(signature=['sig.png'], sticker=['label.png']))]))
+            cases = {}
+            for i, key in enumerate(('positive', 'signature_only', 'negative')):
+                photo = np.full((400, 800), 230+i, np.uint8)
+                if i < 2:
+                    photo[40:140, 40:280] = np.minimum(photo[40:140, 40:280], signature)
+                if i == 0:
+                    photo[220:340, 400:700] = sticker_image(1, 2, 230)
+                cases[key] = base / (key + '.png')
+                cv2.imwrite(str(cases[key]), photo)
+            # Only the native OCR boundary is stubbed: use reference, then positive
+            # geometry; neither control has any OCR words at any orientation.
+            def quad_words(offset):
+                words = sticker_words(offset)
+                for word in words:
+                    x, y, w, h = (word[k] for k in ('left', 'top', 'width', 'height'))
+                    word['corners'] = ((x, y), (x+w, y), (x+w, y+h), (x, y+h))
+                return words
+            geom = iter([quad_words((0, 0)), quad_words((400, 220))])
+            with patch('office_art_sticker.vision_words', side_effect=lambda img: next(geom, [])):
+                report = validate_offline(catalog, cases, signature_crops={'positive': base / 'sig.png'},
+                                          inspect_dir=base / 'inspection')
+            self.assertTrue(report['passed'], json.dumps(report))
+            row = report['cases']['positive']
+            self.assertEqual(row['stages'], dict(ocr='passed', lettering='passed',
+                signature_localization='candidates_found', stroke_match='passed', region_separation='passed'))
+            self.assertTrue(row['supplied_crop_only']['diagnostic_only'])
+            self.assertEqual(report['cases']['negative']['stages']['stroke_match'], 'not_checked')
+
+    @unittest.skipUnless(cv2 is not None and sys.platform == 'darwin', 'requires OpenCV and macOS Apple Vision')
     def test_real_offline_worker_and_held_out_crop_rejection(self):
         # Render every input independently, with different paper levels; no photo is
         # used to create the references. The test font and line are stand-ins only.

@@ -95,6 +95,7 @@ def load_descriptions(path):
             if any('office_art_references' in other for other in projects.values()):
                 raise ValueError('Only one project can have Office Art references.')
             project['office_art_references'] = reference_paths(record['office_art_references'], path.resolve().parent)
+            project['office_art_vision_enabled'] = record.get('office_art_vision_enabled') is True
         projects[name] = project
     return projects
 
@@ -299,12 +300,17 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
         raise ValueError('Use one unambiguous Anna Angelis - Office Art project.')
     local_project = next(iter(local_projects), None)
     if local_project is not None:
-        paths = projects.pop(local_project).get('office_art_references')
+        office_art = projects.pop(local_project)
+        paths = office_art.get('office_art_references')
         local_rows, ai_rows = [], []
         for row in rows:
             target = local_rows if Path(row['file']).suffix.lower() in IMAGE_FORMATS else ai_rows
             target.append(row)
-        if local_rows:
+        if local_rows and paths and not office_art.get('office_art_vision_enabled'):
+            for row in local_rows:
+                row.update(content_source='image', content_status='not_checked',
+                           reason='Office Art suggestions are off pending local validation.')
+        elif local_rows:
             if progress:
                 progress(f'Comparing {len(local_rows)} standalone images against local Office Art references.')
             classify_images(root, local_rows, local_project, paths)

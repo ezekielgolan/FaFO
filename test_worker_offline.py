@@ -70,6 +70,17 @@ class OfflineTestCommandTests(unittest.TestCase):
             self.assertIsInstance(cases[name], Path)
             self.assertEqual(cases[name], self.cases[name].resolve())
 
+    def test_inspection_and_known_crops_are_local_test_options(self):
+        crop = self.base / 'known.png'
+        crop.touch()
+        out = self.base / 'inspection'
+        flags = ['--signature-crop', 'signature-only', str(crop), '--inspect-dir', str(out)]
+        with patch('office_art_validation.validate_offline', return_value=self.result()) as validate:
+            self.assertEqual(self.run_command(self.argv() + flags)[0], 0)
+        self.assertEqual(validate.call_args.kwargs, dict(signature_crops={'signature_only': crop}, inspect_dir=out))
+        self.assertIn('at most once', self.run_rejected(self.argv() + flags + flags[:3]))
+        self.assertIn('needs one of', self.run_rejected(self.argv() + ['--signature-crop', 'other', str(crop)]))
+
     def test_failing_cases_print_json_and_exit_one(self):
         expected = self.result(passed=False)
         with patch('office_art_validation.validate_offline', return_value=expected, create=True):

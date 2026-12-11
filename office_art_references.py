@@ -81,7 +81,7 @@ class ReferenceMatcher:
                                      if isinstance(error, ValueError) else
                                      'Local reference reader or OCR engine unavailable; check files and installation.')
 
-    def compare(self, path):
+    def compare(self, path, *, inspect_signature=False):
         diagnostics, regions = {}, {}
         status = 'sampled'
         try:
@@ -99,11 +99,20 @@ class ReferenceMatcher:
                     diagnostics[mark], regions[mark] = self.matchers[mark].check(image)
                 except (OSError, ValueError, cv2.error):
                     diagnostics[mark], regions[mark] = {**uncertain('Local comparison did not complete.'), 'check_error': True}, []
+        if inspect_signature:
+            signature = diagnostics['signature']
+            signature['candidate_boxes'] = regions['signature']
+            signature['image_size'] = list(image.shape[::-1]) if image is not None else None
+            ran = image is not None and 'signature' not in self.errors and not signature.get('check_error')
+            signature['localization'] = ('candidates_found' if regions['signature'] else
+                                         'no_candidates' if ran else 'not_checked')
+            signature['stroke_match'] = signature['status'] if 'deviation' in signature else 'not_checked'
         sticker = diagnostics['sticker']
         sticker.setdefault('ocr', 'not_checked')
         sticker.setdefault('lettering', 'not_checked')
         passed = False
-        if all(diagnostics[mark]['status'] == 'passed' for mark in MARKS):
+        both_passed = all(diagnostics[mark]['status'] == 'passed' for mark in MARKS)
+        if both_passed:
             # Compare only the winning ink cluster against the *entire* label.
             # A different ink cluster, or a gap between words, cannot prove separation.
             words = regions['sticker']
@@ -112,7 +121,8 @@ class ReferenceMatcher:
                      max(w[2] for w in words), max(w[3] for w in words))
             passed = disjoint((x1, y1, x2 + 1, y2 + 1), label)
         diagnostics['separate_regions'] = ({'status': 'passed', 'reason': 'Both marks localized in distinct regions.'}
-                                           if passed else uncertain('Two distinct passing regions were not established.'))
+                                           if passed else uncertain('The passing signature and label regions overlap.'
+                                           if both_passed else 'Separation requires two independently passing marks.'))
         if status == 'sampled' and (self.errors or sticker['ocr'] in {'not_checked', 'unavailable'}
                                     or diagnostics['signature'].get('check_error')):
             status = 'incomplete'

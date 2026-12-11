@@ -76,6 +76,14 @@ class ReferenceTests(unittest.TestCase):
             save('sticker.png', label=True)
             save('neither.png')
             (root / 'broken.png').write_bytes(b'not an image')
+            with patch('project_sort.classify_images') as classify, patch('project_sort.OpenAI') as remote:
+                before = plan(root, description_file=catalog)
+                self.assertTrue(all(not row['project'] and row['content_status'] == 'not_checked'
+                                    for row in before['rows']))
+                classify.assert_not_called()
+                remote.assert_not_called()
+            project['office_art_vision_enabled'] = True
+            catalog.write_text(json.dumps([project]))
             with patch.dict(os.environ, {}, clear=True), patch('project_sort.OpenAI') as client:
                 result = plan(root, description_file=catalog)
                 client.assert_not_called()

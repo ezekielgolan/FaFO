@@ -13,8 +13,15 @@ How it works
    large morphological closing, so lighting gradients and uneven backgrounds
    are divided out before binarisation.  Only pixels *darker than their local
    background* count as ink; Otsu picks the split and tiny speckles are
-   dropped.  No grayscale patch or background correlation is ever used as
-   evidence — comparisons happen exclusively on cleaned binary stroke masks.
+   dropped.  Ink of the *opposite* polarity — strokes *lighter* than their
+   background, e.g. a light scan of a dark page — is extracted through the
+   mirror-image pipeline (an opening replaces the closing) and the plausible
+   polarity is kept: on a page of the opposite kind the background estimate
+   degenerates and the wrong polarity's mask washes over most of the image,
+   so the smaller cleaned mask wins.  The chosen polarity is reported in
+   every diagnostic.  No grayscale patch or background correlation is ever
+   used as evidence — comparisons happen exclusively on cleaned binary
+   stroke masks.
 2. **Conservative localisation.**  Remaining ink components are grouped into
    clusters when the gap between them is smaller than a fixed fraction of the
    smaller component's reach (capped by a share of the image diagonal), so the
@@ -33,6 +40,23 @@ How it works
    ``HU_TOLERANCE``.  The chamfer score is thickness-insensitive, so the same
    mark drawn with a somewhat thicker or thinner pen still matches, while a
    different scribble does not.
+
+Diagnostics (read-only, never filing)
+-------------------------------------
+* ``SignatureMatcher.localize(image)`` reports *where* the ink sits and *why*
+  a page could or could not be localised: ink polarity, the fraction of the
+  image covered in ink, the cluster count against ``MAX_CLUSTERS``, and one
+  region record per ink cluster (bounds, ink pixels, box size, ink density,
+  share of all ink, merged component count).
+* ``SignatureMatcher.compare_known_crop(crop)`` is **diagnostic only**: it
+  canonicalises the cleaned ink of a whole, already-known crop and scores it
+  against every reference *without any localisation*, so a human can tell a
+  localisation failure (the crop matches once the right region is handed
+  over) from a genuine shape mismatch.  It never reports
+  ``status='passed'`` — only ``'matched'``, ``'unmatched'`` or
+  ``'unusable'`` — and always carries ``diagnostic_only=True`` and
+  ``filing_allowed=False``.  Filing, acceptance or assignment decisions must
+  only ever come from ``check``.
 
 Limitations
 -----------
@@ -72,13 +96,13 @@ PASS_CHAMFER = 1.5      # mean stroke deviation, in canvas pixels, for a pass
 ASPECT_TOLERANCE = math.log(1.6)   # stroke-axis ratio may differ by <= 1.6x
 DENSITY_RANGE = (0.35, 3.0)        # stroke-density ratio sanity bounds
 HU_TOLERANCE = 1.5       # mean log10 Hu-moment distance (moments 1..4)
-MIN_INK_CONTRAST = 14    # ink must be this much darker than local background
+MIN_INK_CONTRAST = 14    # ink must differ from the local background by this
 MIN_CLUSTER_INK = 40      # pixels of ink before a cluster can be a candidate
 MIN_REFERENCE_INK = 60    # pixels of ink required in a reference mark
 REFERENCE_ASPECT_RANGE = (1.15, 30.0)  # distinctive but not a bare line
 MAX_REFERENCE_DENSITY = 0.92  # solid blobs are not stroke-like marks
 MAX_CLUSTERS = 6         # more separated clusters than this is ambiguous
-MAX_INK_FRACTION = 0.5   # more dark area than this cannot be localised
+MAX_INK_FRACTION = 0.5   # more ink than this cannot be localised
 MERGE_FRACTION = 0.75     # components merge when gaps are smaller than this
                          # fraction of the smaller component's larger side
 MERGE_CAP = 0.12          # merge slack never exceeds this fraction of the
@@ -102,21 +126,32 @@ def _gray_array(name, image):
     return image
 
 
-def _ink_mask(gray):
-    """Binary foreground-stroke mask, or ``None`` when no usable ink exists.
+def _difference_map(gray, dark):
+    """Median-smoothed local-contrast map for one ink polarity.
 
-    The background is estimated per-pixel with a large closing so lighting
-    gradients cancel out; only pixels darker than that local background by a
-    meaningful margin can become ink.
+    Dark ink is measured against a large morphological *closing* of the page
+    (the background just above the strokes); light ink against the mirrored
+    *opening* (the background just below them).  The median blur keeps
+    isolated scan speckles out of the map without thinning strokes.
     """
-    height, width = gray.shape
-    side = min(_odd(max(height, width) // 5), 151)
+    side = min(_odd(max(gray.shape) // 5), 151)
     element = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (side, side))
-    background = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, element)
-    difference = cv2.subtract(background, gray)
-    # Median filtering first keeps isolated sensor/scan speckles out of the
-    # mask without thinning genuine strokes.
-    difference = cv2.medianBlur(difference, 3)
+    if dark:
+        background = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, element)
+        difference = cv2.subtract(background, gray)
+    else:
+        background = cv2.morphologyEx(gray, cv2.MORPH_OPEN, element)
+        difference = cv2.subtract(gray, background)
+    return cv2.medianBlur(difference, 3)
+
+
+def _polarity_mask(gray, difference):
+    """Cleaned binary stroke mask for one polarity, or ``None``.
+
+    Otsu picks the split on the local-contrast map and tiny speckles are
+    dropped; identical steps run for both polarities so no threshold depends
+    on which polarity wins.
+    """
     if int(difference.max()) < MIN_INK_CONTRAST:
         return None
     threshold, _ = cv2.threshold(difference, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -124,8 +159,8 @@ def _ink_mask(gray):
         # A two-valued (degenerate) histogram: split the two ink modes halfway.
         threshold = float(difference.max()) / 2.0
     raw = (difference > threshold).astype(np.uint8)
-    area = height * width
-    min_area = max(3, area // 20000)
+    height, width = gray.shape
+    min_area = max(3, height * width // 20000)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(raw, connectivity=8)
     keep = (stats[:, cv2.CC_STAT_AREA] >= min_area).astype(np.uint8)
     keep[0] = 0
@@ -135,6 +170,29 @@ def _ink_mask(gray):
     return mask
 
 
+def _ink_mask(gray):
+    """``(binary stroke mask, ink polarity)`` or ``(None, None)``.
+
+    Ink of both polarities is extracted with the identical pipeline and the
+    plausible one is kept: on a page of the opposite kind the background
+    estimate degenerates, so the wrong polarity's mask washes over most of
+    the image and the smaller cleaned mask wins.  The returned ``polarity``
+    is ``'dark'`` for strokes below their local background and ``'light'``
+    for strokes above it, so diagnostics can say which kind of ink was seen.
+    """
+    dark_mask = _polarity_mask(gray, _difference_map(gray, True))
+    light_mask = _polarity_mask(gray, _difference_map(gray, False))
+    if dark_mask is None and light_mask is None:
+        return None, None
+    if light_mask is None:
+        return dark_mask, 'dark'
+    if dark_mask is None:
+        return light_mask, 'light'
+    if float(dark_mask.mean()) <= float(light_mask.mean()):
+        return dark_mask, 'dark'
+    return light_mask, 'light'
+
+
 def _cluster(mask, shape):
     """Group ink components into localisation boxes.
 
@@ -142,7 +200,8 @@ def _cluster(mask, shape):
     than a fixed fraction of the smaller component's larger box side (capped
     by a share of the image diagonal), so the same physical stroke grouping
     survives differences in canvas size and resolution.  Returns
-    ``(left, top, right, bottom, ink)`` tuples, ink ordered, largest first,
+    ``(left, top, right, bottom, ink, components)`` tuples — bounds, merged
+    ink pixels and how many components merged — ink ordered, largest first,
     clipped to the image.
     """
     height, width = shape
@@ -190,9 +249,27 @@ def _cluster(mask, shape):
         bottom = max(boxes[m][3] for m in members)
         ink = int(sum(stats[components[m], cv2.CC_STAT_AREA] for m in members))
         clusters.append((max(0, left), max(0, top),
-                         min(width - 1, right), min(height - 1, bottom), ink))
+                         min(width - 1, right), min(height - 1, bottom), ink,
+                         len(members)))
     clusters.sort(key=lambda entry: entry[4], reverse=True)
     return clusters
+
+
+def _region_details(clusters, total_ink):
+    """Human-facing localisation details for each ink cluster, largest first."""
+    regions = []
+    for left, top, right, bottom, ink, components in clusters:
+        width, height = right - left + 1, bottom - top + 1
+        regions.append({
+            'box': (left, top, right, bottom),
+            'ink': int(ink),
+            'width': int(width),
+            'height': int(height),
+            'ink_density': round(ink / float(width * height), 4),
+            'ink_share': round(ink / float(total_ink), 4) if total_ink else 0.0,
+            'components': int(components),
+        })
+    return regions
 
 
 def _canonical(mask):
@@ -313,12 +390,27 @@ class SignatureMatcher:
     """Offline stroke-shape matcher for one or more reference signature marks.
 
     ``SignatureMatcher(reference_images)`` takes a nonempty list of grayscale
-    ``uint8`` NumPy arrays; unusable references raise ``ValueError``.
-    ``check(candidate)`` takes one grayscale ``uint8`` array and returns
-    ``(diagnostic, boxes)`` where ``diagnostic['status']`` is ``'passed'`` or
-    ``'uncertain'`` with a human-readable ``reason`` and ``boxes`` is a list of
-    axis-aligned ``(left, top, right, bottom)`` pixel bounds of localised ink
-    clusters in the candidate.
+    ``uint8`` NumPy arrays (either ink polarity); unusable references raise
+    ``ValueError``.  ``check(candidate)`` takes one grayscale ``uint8`` array
+    and returns ``(diagnostic, boxes)`` where ``diagnostic['status']`` is
+    ``'passed'`` or ``'uncertain'`` with a human-readable ``reason`` — plus
+    the localisation facts ``ink_polarity``, ``ink_fraction`` and
+    ``cluster_count`` — and ``boxes`` is a list of axis-aligned
+    ``(left, top, right, bottom)`` pixel bounds of localised ink clusters in
+    the candidate, largest first.
+
+    Two read-only helpers never produce a filing verdict:
+
+    * ``localize(candidate)`` returns the localisation diagnosis itself:
+      a report with the ink polarity, ink fraction, cluster count against
+      ``cluster_limit`` and whether ``check`` would compare the clusters at
+      all, plus one detail record per ink cluster (``box``, ``ink``,
+      ``width``/``height``, ``ink_density``, ``ink_share``, ``components``).
+    * ``compare_known_crop(crop)`` is **diagnostic only**: it compares the
+      cleaned ink of a whole, known crop against every reference without any
+      localisation.  It never reports ``status='passed'`` and always carries
+      ``diagnostic_only=True`` and ``filing_allowed=False``; use it to tell a
+      localisation failure from a genuine shape mismatch, never to file.
     """
 
     def __init__(self, reference_images):
@@ -327,13 +419,13 @@ class SignatureMatcher:
         references = []
         for index, image in enumerate(reference_images):
             gray = _gray_array(f'reference mark {index + 1}', image)
-            mask = _ink_mask(gray)
+            mask, _polarity = _ink_mask(gray)
             if mask is None:
                 raise ValueError(f'Reference mark {index + 1} contains no detectable ink.')
             clusters = _cluster(mask, gray.shape)
             if not clusters:
                 raise ValueError(f'Reference mark {index + 1} holds too little ink to describe.')
-            left, top, right, bottom, ink = clusters[0]
+            left, top, right, bottom, ink, _ = clusters[0]
             if ink < MIN_REFERENCE_INK:
                 raise ValueError(f'Reference mark {index + 1} holds too little ink to describe.')
             if len(clusters) > 1 and clusters[1][4] >= 0.5 * ink:
@@ -350,31 +442,68 @@ class SignatureMatcher:
             references.append(canonical)
         self._references = references
 
+    @staticmethod
+    def _failed(reason, polarity=None, fraction=None, cluster_count=0):
+        """An ``uncertain`` diagnostic carrying the localisation facts."""
+        return {'status': 'uncertain', 'reason': reason,
+                'ink_polarity': polarity,
+                'ink_fraction': None if fraction is None else round(fraction, 4),
+                'cluster_count': cluster_count}
+
+    def _localize(self, candidate):
+        """``(gray, mask, polarity, fraction, clusters or error diagnostic)``.
+
+        Shared localisation front end for ``check`` and ``localize``.  The
+        last element is either the ink-cluster list or an ``uncertain``
+        diagnostic explaining exactly which localisation stage failed and
+        with what numbers.
+        """
+        gray = _gray_array('candidate image', candidate)
+        mask, polarity = _ink_mask(gray)
+        if mask is None:
+            error = self._failed(
+                'No ink darker or lighter than the local background was found.')
+            return gray, None, polarity, None, error
+        fraction = float(mask.mean())
+        if fraction > MAX_INK_FRACTION:
+            error = self._failed(
+                f'{polarity} ink covers {fraction:.0%} of the image; at most '
+                f'{MAX_INK_FRACTION:.0%} can be localised as a mark.',
+                polarity, fraction)
+            return gray, None, polarity, fraction, error
+        try:
+            clusters = _cluster(mask, gray.shape)
+        except ValueError as error:
+            return gray, None, polarity, fraction, self._failed(
+                'Ink is fragmented into too many separate components to localise '
+                'reliably.', polarity, fraction, cluster_count=None)
+        if not clusters:
+            return gray, None, polarity, fraction, self._failed(
+                'The ink present is too sparse to localise a mark.', polarity, fraction)
+        return gray, mask, polarity, fraction, clusters
+
     def check(self, candidate):
         """Localise ink in ``candidate`` and compare it with the references."""
         try:
-            gray = _gray_array('candidate image', candidate)
+            _gray, mask, polarity, fraction, outcome = self._localize(candidate)
         except (ImportError, ValueError) as error:
-            return {'status': 'uncertain', 'reason': f'The candidate image is unusable: {error}'}, []
-        mask = _ink_mask(gray)
-        if mask is None:
-            return {'status': 'uncertain',
-                    'reason': 'No ink darker than the local background was found.'}, []
-        if float(mask.mean()) > MAX_INK_FRACTION:
-            return {'status': 'uncertain',
-                    'reason': 'Too much of the image is dark to localise a mark.'}, []
-        clusters = _cluster(mask, gray.shape)
-        if not clusters:
-            return {'status': 'uncertain',
-                    'reason': 'The ink present is too sparse to localise a mark.'}, []
+            return self._failed(f'The candidate image is unusable: {error}'), []
+        if not isinstance(outcome, list):
+            return outcome, []
+        clusters = outcome
+        details = {'ink_polarity': polarity, 'ink_fraction': round(fraction, 4)}
         boxes = [(left, top, right, bottom)
-                 for left, top, right, bottom, _ in clusters]
+                 for left, top, right, bottom, _, _ in clusters]
+        details['cluster_count'] = len(clusters)
         if len(clusters) > MAX_CLUSTERS:
-            return {'status': 'uncertain',
-                    'reason': 'Ink is fragmented into too many separate regions to compare.'}, boxes
+            return ({'status': 'uncertain',
+                     'reason': (f'Ink is fragmented into {len(clusters)} separate regions '
+                                f'to compare (at most {MAX_CLUSTERS} allowed).'),
+                     **details}), boxes
         best = None
         winner = None
-        for left, top, right, bottom, _ in clusters:
+        for left, top, right, bottom, _, _ in clusters:
+            box = (left, top, right, bottom)
             canonical = _canonical(mask[top:bottom + 1, left:right + 1])
             if canonical is None:
                 continue
@@ -382,6 +511,7 @@ class SignatureMatcher:
                 metrics = _compare(reference, canonical)
                 if best is None or metrics['deviation'] < best['deviation']:
                     best = metrics
+                    details['closest_box'] = box
                 if metrics['matched'] and (winner is None
                                            or metrics['deviation'] < winner[0]['deviation']):
                     winner = (metrics, index, (left, top, right, bottom))
@@ -395,13 +525,133 @@ class SignatureMatcher:
                 'overlap': round(metrics['overlap'], 3),
                 'matched_reference': index + 1,
                 'matched_box': box,
+                **details,
             }
             return diagnostic, boxes
         if best is None:
-            return {'status': 'uncertain',
-                    'reason': 'No localised ink region could be described as a shape.'}, boxes
-        return {'status': 'uncertain',
-                'reason': (f'No localised ink region matches the reference stroke shapes '
-                           f'(closest stroke deviation {best["deviation"]:.2f} px, '
-                           f'at most {PASS_CHAMFER:.1f} px allowed).'),
-                'deviation': round(best['deviation'], 3)}, boxes
+            return ({'status': 'uncertain',
+                     'reason': 'No localised ink region could be described as a shape.',
+                     **details}), boxes
+        return ({'status': 'uncertain',
+                 'reason': (f'No localised ink region matches the reference stroke shapes '
+                            f'(closest stroke deviation {best["deviation"]:.2f} px, '
+                            f'at most {PASS_CHAMFER:.1f} px allowed).'),
+                 'deviation': round(best['deviation'], 3),
+                 **details}), boxes
+
+    def localize(self, candidate):
+        """Diagnostic localisation report for a candidate page. Never files.
+
+        Returns ``(report, regions)``.  ``report['status']`` is
+        ``'localized'`` when at least one ink cluster was found and
+        ``'uncertain'`` when the page could not be localised, always with a
+        human-readable ``reason`` and the facts behind it: ``ink_polarity``
+        (``'dark'`` or ``'light'``), ``ink_fraction``, ``cluster_count``,
+        ``cluster_limit`` (``MAX_CLUSTERS``) and ``comparable`` (whether
+        ``check`` would compare the clusters at all).  ``regions`` lists
+        every ink cluster, largest first, as dicts with the axis-aligned
+        ``box`` bounds plus ``ink`` pixels, box ``width``/``height``,
+        ``ink_density`` inside the box, the cluster's ``ink_share`` of all
+        ink, and how many ink ``components`` merged into it.  Read-only: it
+        never yields a match verdict and never files anything.
+        """
+        try:
+            _gray, _mask, polarity, fraction, outcome = self._localize(candidate)
+        except (ImportError, ValueError) as error:
+            return self._failed(f'The candidate image is unusable: {error}'), []
+        if not isinstance(outcome, list):
+            return outcome, []
+        clusters = outcome
+        total_ink = sum(entry[4] for entry in clusters)
+        regions = _region_details(clusters, total_ink)
+        count = len(clusters)
+        comparable = count <= MAX_CLUSTERS
+        reason = (f'{count} ink cluster(s) localised; the largest holds '
+                  f'{regions[0]["ink_share"]:.0%} of all ink.')
+        if not comparable:
+            reason += (f' More than the {MAX_CLUSTERS} clusters check() would compare '
+                       f'reliably, so the page stays uncertain.')
+        report = {
+            'status': 'localized',
+            'reason': reason,
+            'ink_polarity': polarity,
+            'ink_fraction': round(fraction, 4),
+            'cluster_count': count,
+            'cluster_limit': MAX_CLUSTERS,
+            'comparable': comparable,
+        }
+        return report, regions
+
+    @staticmethod
+    def _crop_report(status, reason, polarity=None, fraction=None,
+                     references=None, matched_reference=None):
+        """A diagnostic-only crop report that can never be read as a pass."""
+        return {'status': status, 'reason': reason, 'diagnostic_only': True,
+                'filing_allowed': False, 'ink_polarity': polarity,
+                'ink_fraction': None if fraction is None else round(fraction, 4),
+                'references': references, 'matched_reference': matched_reference}
+
+    def compare_known_crop(self, crop):
+        """DIAGNOSTIC ONLY: score a crop already known to hold the mark.
+
+        Localisation is bypassed completely: the cleaned ink of the *whole*
+        crop is canonicalised and scored against every reference with exactly
+        the thresholds and the stroke matcher ``check`` applies to a
+        localised cluster.  The point is to let a human separate a
+        *localisation* failure (the crop matches once the right region is
+        handed over) from a genuine *shape* mismatch.  This must never be
+        used for filing, acceptance or assignment decisions: the report
+        never says ``status='passed'`` — only ``'matched'``, ``'unmatched'``
+        or ``'unusable'`` — and always carries ``diagnostic_only=True`` and
+        ``filing_allowed=False``.  The crop should contain essentially just
+        the mark; any other ink on it is compared too, because nothing is
+        localised away.
+        """
+        try:
+            gray = _gray_array('known crop', crop)
+        except (ImportError, ValueError) as error:
+            return self._crop_report('unusable', f'The crop is unusable: {error}')
+        mask, polarity = _ink_mask(gray)
+        if mask is None:
+            return self._crop_report(
+                'unusable', 'The crop holds no ink darker or lighter than its background.',
+                polarity, 0.0)
+        fraction = float(mask.mean())
+        if fraction > MAX_INK_FRACTION:
+            return self._crop_report(
+                'unusable',
+                f'Ink covers {fraction:.0%} of the crop; the mark is not isolated.',
+                polarity, fraction)
+        canonical = _canonical(mask)
+        if canonical is None:
+            return self._crop_report(
+                'unusable', 'The crop ink could not be described as a shape.',
+                polarity, fraction)
+        references = []
+        best = None
+        for index, reference in enumerate(self._references):
+            metrics = _compare(reference, canonical)
+            entry = {'reference': index + 1,
+                     'matched': bool(metrics['matched']),
+                     'deviation': round(metrics['deviation'], 3),
+                     'overlap': round(metrics['overlap'], 3),
+                     'aspect_delta': round(metrics['aspect_delta'], 3),
+                     'density_ratio': round(metrics['density_ratio'], 3),
+                     'hu_distance': round(metrics['hu_distance'], 3)}
+            references.append(entry)
+            if best is None or entry['deviation'] < best['deviation']:
+                best = entry
+        winning = [entry for entry in references if entry['matched']]
+        if winning:
+            winner = min(winning, key=lambda entry: entry['deviation'])
+            return self._crop_report(
+                'matched',
+                (f'The crop strokes match reference mark {winner["reference"]} '
+                 f'(mean stroke deviation {winner["deviation"]:.2f} px).'),
+                polarity, fraction, references, winner['reference'])
+        return self._crop_report(
+            'unmatched',
+            (f'No reference stroke shape matches the crop '
+             f'(closest mean stroke deviation {best["deviation"]:.2f} px, '
+             f'at most {PASS_CHAMFER:.1f} px allowed).'),
+            polarity, fraction, references)
