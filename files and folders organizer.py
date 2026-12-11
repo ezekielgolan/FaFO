@@ -1044,7 +1044,10 @@ def main():
             print(review['notice'])
         for row in review['rows']:
             destination = Path(row['project']) / row['folder'] / row['file'] if row['project'] else 'leave in place'
+            if row.get('suggestion_only'):
+                destination = f"{destination} (suggestion only: {row['reason']})"
             print(f"{row['file']} -> {destination}")
+        review['rows'] = [row for row in review['rows'] if not row.get('suggestion_only')]
         if not args.dry_run and any(r['project'] for r in review['rows']) and input('Apply these moves? [y/N] ').lower() == 'y':
             # AI explanations are not user corrections and must not become lessons.
             rows = [{k: v for k, v in row.items() if k != 'reason'} for row in review['rows']]

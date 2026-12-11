@@ -73,9 +73,25 @@ A name or alias is a clue only when the sample connects the person to project wo
 
 With `OPENAI_API_KEY` configured, FaFO sends project names, notes, any configured key people, and bounded samples of **file contents** to OpenAI, using numbers instead of filenames. It reads text, samples multiple PDF pages (including page images when no text is found), reads Word `.docx` paragraphs and Excel `.xlsx` cells, and analyzes common image formats. It samples video frames from the first 30 seconds and sends up to 45 seconds of each supported audio file to OpenAI for transcription. Use only test files you’re comfortable sending to OpenAI.
 
-Results suggest projects only, not subfolders. `--progress` prints live status in Terminal while keeping the JSON report separate. A `null` project means unassigned; `content_source` and `content_status` show what FaFO sampled or why it skipped a file. Each result also has a `reason`: a short AI-generated explanation of a match or an abstention, a fixed message for a skipped file, or `null` when no valid explanation was available. These explanations are not the saved **Why here?** corrections. Unsupported, empty, or unreadable files remain unassigned without a filename guess. Check `notice` for AI availability errors before comparing against your expected destinations. This command does not read filed examples or saved corrections, fetch project URLs, or move files.
+Results suggest projects only, not subfolders. `--progress` prints live status in Terminal while keeping the JSON report separate. A `null` project means unassigned; `content_source` and `content_status` show what FaFO sampled or why it skipped a file. Each result also has a `reason`: a short AI-generated explanation of a match or an abstention, a fixed message for a skipped file, or `null` when no valid explanation was available. These explanations are not the saved **Why here?** corrections. Unsupported, empty, or unreadable files remain unassigned without a filename guess. Check `notice` for AI availability errors before comparing against your expected destinations. This command does not read filed examples or saved corrections, follow arbitrary catalog URLs, or move files.
 
-### Compare accepted Office Art references on your Mac
+### Office Art: compare against the published EGIPH gallery
+
+Edit the existing entry in the external JSON file passed to `--catalog` (worker) or `--descriptions` (CLI). FaFO has no built-in project description catalog. EGIPH commissioned Anna Angelis, not the client.
+
+```json
+{
+  "name": "Anna Angelis - Office Art",
+  "note": "The works and their derivative works can be found in the carousel at https://egiph.com/about/gallery",
+  "urls": ["https://egiph.com/about/gallery"]
+}
+```
+
+The exact URL in the `urls` array opts this entry into AI vision. A link in the note alone does not. No signature, sticker, font model, `office_art_references` or `office_art_vision_enabled` setting is used in gallery mode. Keep private reference crops outside the assessed folder.
+
+Each assessment with supported standalone images discovers the current **ANNA ANGELIS - ORIGINAL AND DERIVATIVE WORKS** carousel. Only the public website assets are requested from EGIPH. The existing OpenAI classifier receives one sampled candidate image per request (first frame for animations) alongside labelled public reference images. PDF page images and video frames remain withheld. Only a specific work or recognizable derivative qualifies; the report cites the slide and shared visual details. Gallery suggestions are review-only, including in the project CLI. If discovery fails, other projects remain eligible but Office Art cannot be suggested. Catalogs without this selection keep the previous local-only Office Art protections.
+
+### Legacy only: compare accepted Office Art references on your Mac
 
 Use clear PNG or JPEG crops of Anna Angelis’s **handwritten signature** from **other**, independently verified EGIPH-accepted pieces; avoid borders and unrelated artwork. Include a few clear examples of genuine variations if available. Put the crops next to `projects.json` in a subfolder such as `office-art-references/`, **outside** the folder being assessed.
 
