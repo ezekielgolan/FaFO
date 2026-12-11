@@ -77,16 +77,19 @@ Results suggest projects only, not subfolders. `--progress` prints live status i
 
 ### Compare accepted Office Art references on your Mac
 
-Use clear PNG or JPEG crops from **other**, independently verified EGIPH-accepted pieces. Crop Anna Angelis’s **handwritten signature** in one image and a known **Brother P-touch Sofia 22.5** label reading **“Anna Angelis”** in a separate image; avoid borders and unrelated artwork. Do not substitute Google Sofia or a generated font sample. Include a few clear examples of genuine variations if available. Put the crops next to `projects.json` in a subfolder such as `office-art-references/`, **outside** the folder being assessed.
+Use clear PNG or JPEG crops of Anna Angelis’s **handwritten signature** from **other**, independently verified EGIPH-accepted pieces; avoid borders and unrelated artwork. Include a few clear examples of genuine variations if available. Put the crops next to `projects.json` in a subfolder such as `office-art-references/`, **outside** the folder being assessed.
 
-In the existing **Anna Angelis - Office Art** entry, keep the `name` and `note` and add this field (use your actual filenames; each list takes one to five crops):
+The printed label is not compared with a photograph of another label. Apple Vision only locates and reads the exact words **“Anna Angelis”**; a separate offline glyph model decides whether the lettering was set in Brother Sofia. A sticker photo, a previous photo mask, a downloaded look-alike font or Google Sofia never stands in for that model.
+
+In the existing **Anna Angelis - Office Art** entry, keep the `name` and `note` and add this field (use your actual filenames; the signature list takes one to five crops):
 
 ```json
 "office_art_references": {
-  "signature": ["office-art-references/signature-01.png"],
-  "sticker": ["office-art-references/sticker-01.png"]
+  "signature": ["office-art-references/signature-01.png"]
 }
 ```
+
+An existing `sticker` list may stay in the catalog, but it is legacy: its files are still checked for safe paths and never read for an acceptance decision.
 
 Install the optional local readers in the same Python environment used to launch the Mac worker:
 
@@ -96,9 +99,46 @@ swift --version
 python3 -m pip install opencv-python-headless Pillow
 ```
 
-**Independent offline check.** After installing the tools, disconnect from the network if desired. From the updated worker checkout run (replace the example photo paths):
+**Set up the Brother Sofia glyph model (local only).** The typeface check reads a model directory named by `OFFICE_ART_FONT_MODEL`. Keep it outside the repository and outside any synced folder. It contains `model.json` plus one clear ink-on-background PNG per required glyph, for example:
+
+```
+model.json
+brother-sofia/A.png  n.png  a.png  g.png  e.png  l.png  i.png  s.png
+competing-sans/A.png n.png  a.png  g.png  e.png  l.png  i.png  s.png
+```
+
+```json
+{
+  "target": {
+    "name": "Brother Sofia",
+    "source": "brother-p-touch-design-and-print-2",
+    "verified": true,
+    "glyphs": {"A": "brother-sofia/A.png", "n": "brother-sofia/n.png",
+               "a": "brother-sofia/a.png", "g": "brother-sofia/g.png",
+               "e": "brother-sofia/e.png", "l": "brother-sofia/l.png",
+               "i": "brother-sofia/i.png", "s": "brother-sofia/s.png"}
+  },
+  "competitors": [
+    {"name": "A visually similar sans",
+     "glyphs": {"A": "competing-sans/A.png", "n": "competing-sans/n.png",
+                "a": "competing-sans/a.png", "g": "competing-sans/g.png",
+                "e": "competing-sans/e.png", "l": "competing-sans/l.png",
+                "i": "competing-sans/i.png", "s": "competing-sans/s.png"}}
+  ],
+  "min_target_score": 0.60,
+  "margin": 0.06
+}
+```
+
+- Target glyphs must be verified digital renders: a legitimately licensed Brother Sofia font installed on your Mac, or exports from the Brother P-touch Design&Print 2 Sofia renderer. Set `"source"` to `licensed-brother-sofia-font` or `brother-p-touch-design-and-print-2` and `"verified": true` only when that provenance is true. Never bundle a font file in this repository, download a font, or use sticker photographs, previous photo masks, a look-alike font or Google Sofia as the positive class.
+- Add at least one competing font, especially visually similar ones. Competing glyphs are ordinary renders of those fonts.
+- Glyphs are compared after individual normalization, so the prototype scale need not match the photo. `margin` and `min_target_score` are optional; raise the margin for a stricter verdict.
+- Missing folder, manifest, provenance attestation, required glyph or competitor: the sticker check reports **“Brother Sofia model not configured”** and fails closed.
+
+**Independent offline check.** After installing the tools, disconnect from the network if desired. From the updated worker checkout run (replace the example paths):
 
 ```bash
+export OFFICE_ART_FONT_MODEL="$HOME/fafo-font-model"
 python3 fafo_local_worker.py test-office-art \
   --catalog "$HOME/Downloads/projects.json" \
   --positive "$HOME/Pictures/held-out/two-marks.jpg" \
@@ -107,13 +147,15 @@ python3 fafo_local_worker.py test-office-art \
   --independent-references
 ```
 
-Use different accepted pieces for references. Do not use the test photos, crops of them (including rotated, resized or recompressed copies), or tune the acceptance thresholds on these cases. The flag attests to that provenance: the command rejects duplicate case files and exact pixel crops, but cannot establish provenance from pixels. It reads the photos and prints local JSON; it does not start polling, upload a report, change the catalog, or move files. Exit **0** requires both marks in separate regions on the positive, a passing handwriting check but no passing sticker on the signature-only photo, and neither mark passing on the negative. Exit **1** means an expectation was missed; **2** means invalid inputs or setup. A failed positive is useful diagnostic evidence, not grounds to loosen a threshold.
+Use different accepted pieces for the signature crops. Do not use the test photos, crops of them (including rotated, resized or recompressed copies), or tune `margin`/`min_target_score` on these held-out cases. The flag attests to that provenance: the command rejects duplicate case files and exact pixel crops, but cannot establish provenance from pixels. It reads the photos and prints local JSON; it does not start polling, upload a report, change the catalog, or move files. Exit **0** requires both marks in separate regions on the positive (including the Brother Sofia font verdict), a passing handwriting check but no passing sticker on the signature-only photo, and neither mark passing on the negative. Exit **1** means an expectation was missed; **2** means invalid inputs or setup. A failed positive is useful diagnostic evidence: if a genuine Sofia label is rejected, add verified glyph renders at other print sizes or rotations and more competing fonts, rather than loosening the margin.
+
+**Blind tests on Carpy.** Copy the model and three held-out photos to the Mac, disconnect from the network, and run the command above once. Inspect the JSON before looking at the photos' labels; do not rerun with different thresholds until the verdicts match. A typeface verdict must come from the model, not from OCR confidence or from having read the words correctly.
 
 **Inspect localization before interpreting stroke scores.** For numbered overlays add `--inspect-dir "$HOME/fafo-mark-inspection"` (a **new** folder, outside your scan root and any synced folder). Orange boxes are automatic candidates, not confirmed signatures; magenta marks the closest scored region and green marks a passing stroke region. Compare the boxes to the actual signature on both genuine photos. If the region is wrong, its score is not evidence about the real signature. To isolate the stroke check, add `--signature-crop positive "/local/crops/positive-signature.png"` and/or `--signature-crop signature-only "/local/crops/control-signature.png"`. Supply tight crops from those test photos, **not** reference images. `supplied_crop_only` never changes the full-photo result, the exit code, or any filing decision.
 
-**Reading the results.** Each case reports five `stages`: OCR, lettering, signature localization, stroke match and region separation. Look under `checks` for scores and candidate regions. Candidate localization does not establish identity. Apple Vision must locate the exact ordered name; straightened foreground lettering must separately resemble the physical reference label. The handwriting check compares strokes, not the surrounding artwork, and handles both light and dark ink. The local PNG/JPEG crops are the source of truth for the printed lettering, not a downloaded font. Scores are visual similarities, not probabilities or authentication. Strong perspective, tiny marks, crowded backgrounds, or unfamiliar handwriting can produce an abstention. The bounding regions are in the orientation-corrected, reduced image, not original-camera coordinates.
+**Reading the results.** Each case reports six `stages`: OCR, font, lettering, signature localization, stroke match and region separation. Look under `checks` for scores and candidate regions. `font` is the independent typeface verdict (`brother_sofia`, `other_font`, `unknown` or `not_configured`); `lettering` mirrors it, so OCR text and confidence never count as typeface evidence. Candidate localization does not establish identity. Apple Vision must locate the exact ordered name, and the rectified glyph shapes must separately match the configured model with a clear margin over every competing font. The handwriting check compares strokes, not the surrounding artwork, and handles both light and dark ink. Scores are visual similarities, not probabilities or authentication. Strong perspective, tiny marks, crowded backgrounds, or unfamiliar handwriting can produce an abstention. The bounding regions are in the orientation-corrected, reduced image, not original-camera coordinates.
 
-**Enable only after the three real photos pass and you have inspected the regions.** The offline command does not change any settings. To opt in, add `"office_art_vision_enabled": true` alongside `office_art_references` in your local Office Art catalog entry, then restart the worker or run the read-only planner. Without this opt-in, configured photos remain unassigned and are not sent for cloud classification. In Office Art mode standalone photos are checked only on the Mac, not submitted to the workspace or OpenAI. Use the worker directly, not the web upload control. Without reference crops the planner leaves photos unassigned rather than trying a cloud fallback. Other projects can still use their usual non-artwork samples; image-only PDF pages and video frame samples are withheld in Office Art mode. A raster image is suggested for Office Art only if both marks match in separate regions of that image; unsupported formats or missing, unclear, or nonmatching marks leave it unassigned. This compares visual patterns against the crops you provide; it does not independently identify a font, authenticate a signature, or establish provenance. Review the suggestions before moving anything.
+**Enable only after the three real photos pass and you have inspected the regions.** The offline command does not change any settings. To opt in, add `"office_art_vision_enabled": true` alongside `office_art_references` in your local Office Art catalog entry, then restart the worker or run the read-only planner. Without this opt-in, configured photos remain unassigned and are not sent for cloud classification. In Office Art mode standalone photos are checked only on the Mac, not submitted to the workspace or OpenAI. Use the worker directly, not the web upload control. Without reference crops the planner leaves photos unassigned rather than trying a cloud fallback. Other projects can still use their usual non-artwork samples; image-only PDF pages and video frame samples are withheld in Office Art mode. A raster image is suggested for Office Art only if both marks match in separate regions of that image; unsupported formats, a missing font model, or unclear or nonmatching marks leave it unassigned. The font verdict is a glyph-shape comparison against the model you configured, not authentication or a licensing proof. Review the suggestions before moving anything.
 
 ## Run approved assessments on your Mac from the workspace
 

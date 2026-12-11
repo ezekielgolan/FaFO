@@ -1,4 +1,4 @@
-"""Compare two distinct artwork marks against trusted local image crops."""
+"""Compare two distinct artwork marks: trusted signature crops plus a font model."""
 from pathlib import Path
 from subprocess import SubprocessError
 
@@ -8,10 +8,19 @@ IMAGE_FORMATS = RASTER | {'.gif', '.svg', '.heic', '.heif', '.avif'}
 
 
 def reference_paths(value, catalog_dir):
-    if not isinstance(value, dict) or set(value) != set(MARKS):
-        raise ValueError('office_art_references needs signature and sticker lists.')
+    """Validate the catalog reference lists.
+
+    The handwritten signature still needs trusted crops.  Sticker photographs
+    are legacy: they may stay in an existing catalog but never feed an
+    acceptance decision, so the list is optional and ignored.
+    """
+    if not isinstance(value, dict) or 'signature' not in value or not set(value) <= set(MARKS):
+        raise ValueError('office_art_references needs a signature list; sticker photo lists are legacy and ignored.')
     result = {}
     for mark in MARKS:
+        if mark not in value:
+            result[mark] = []
+            continue
         entries = value[mark]
         if not isinstance(entries, list) or not 1 <= len(entries) <= 5:
             raise ValueError(f'Provide one to five {mark} reference crops.')
@@ -63,23 +72,34 @@ class ReferenceMatcher:
     """Run independent local checks even when only one reference set is usable."""
     def __init__(self, paths):
         self.matchers, self.errors = {}, {}
-        for mark in MARKS:
-            if not paths or not paths.get(mark):
-                self.errors[mark] = 'No verified reference crops configured.'
-                continue
+        try:
+            import cv2
+            errors = (OSError, RuntimeError, SubprocessError, ValueError, cv2.error)
+        except ImportError:
+            errors = (OSError, RuntimeError, SubprocessError, ValueError)
+        if not paths or not paths.get('signature'):
+            self.errors['signature'] = 'No verified reference crops configured.'
+        else:
             try:
-                import cv2
-                if mark == 'signature':
-                    from office_art_signature import SignatureMatcher as Matcher
-                else:
-                    from office_art_sticker import StickerMatcher as Matcher
-                self.matchers[mark] = Matcher([read_gray(path) for path in paths[mark]])
+                from office_art_signature import SignatureMatcher as Matcher
+                self.matchers['signature'] = Matcher([read_gray(path) for path in paths['signature']])
             except ImportError:
-                self.errors[mark] = 'Local comparison dependencies are missing.'
-            except (OSError, RuntimeError, SubprocessError, ValueError, cv2.error) as error:
-                self.errors[mark] = ('Cannot prepare verified reference crops: ' + str(error)
-                                     if isinstance(error, ValueError) else
-                                     'Local reference reader or OCR engine unavailable; check files and installation.')
+                self.errors['signature'] = 'Local comparison dependencies are missing.'
+            except errors as error:
+                self.errors['signature'] = ('Cannot prepare verified reference crops: ' + str(error)
+                                            if isinstance(error, ValueError) else
+                                            'Local reference reader or OCR engine unavailable; check files and installation.')
+        # The printed label is verified against a locally configured font model.
+        # Legacy sticker photographs in the catalog are deliberately not read.
+        try:
+            from office_art_sticker import StickerMatcher
+            self.matchers['sticker'] = StickerMatcher()
+        except ImportError:
+            self.errors['sticker'] = 'Local comparison dependencies are missing.'
+        except errors as error:
+            self.errors['sticker'] = ('Cannot prepare the local typeface check: ' + str(error)
+                                      if isinstance(error, ValueError) else
+                                      'Local OCR engine unavailable; check files and installation.')
 
     def compare(self, path, *, inspect_signature=False):
         diagnostics, regions = {}, {}
@@ -110,6 +130,7 @@ class ReferenceMatcher:
         sticker = diagnostics['sticker']
         sticker.setdefault('ocr', 'not_checked')
         sticker.setdefault('lettering', 'not_checked')
+        sticker.setdefault('font', 'not_checked')
         passed = False
         both_passed = all(diagnostics[mark]['status'] == 'passed' for mark in MARKS)
         if both_passed:
@@ -124,6 +145,7 @@ class ReferenceMatcher:
                                            if passed else uncertain('The passing signature and label regions overlap.'
                                            if both_passed else 'Separation requires two independently passing marks.'))
         if status == 'sampled' and (self.errors or sticker['ocr'] in {'not_checked', 'unavailable'}
+                                    or sticker['font'] == 'not_configured'
                                     or diagnostics['signature'].get('check_error')):
             status = 'incomplete'
         return passed, diagnostics, status

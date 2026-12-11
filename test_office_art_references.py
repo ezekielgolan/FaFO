@@ -4,7 +4,7 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from office_art_references import reference_paths
 from project_sort import plan
@@ -23,6 +23,34 @@ class ReferenceTests(unittest.TestCase):
             for value in ('../private.png', '/tmp/private.png', 'https://example.com/image.png', 'note.txt'):
                 with self.subTest(value=value), self.assertRaises(ValueError):
                     reference_paths({'signature': [value], 'sticker': ['sticker.png']}, root)
+
+    def test_signature_is_required_and_sticker_photographs_are_legacy(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = reference_paths({'signature': ['signature.png']}, root)
+            self.assertEqual(paths['sticker'], [])
+            legacy = reference_paths({'signature': ['signature.png'],
+                                      'sticker': ['old-sticker.png']}, root)
+            self.assertEqual(legacy['sticker'], [(root / 'old-sticker.png').resolve()])
+            with self.assertRaises(ValueError):
+                reference_paths({'sticker': ['old-sticker.png']}, root)
+
+    @unittest.skipIf(cv2 is None, 'Requires optional OpenCV')
+    def test_legacy_sticker_photographs_are_never_read(self):
+        import numpy as np
+        from office_art_references import ReferenceMatcher
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            with patch('office_art_signature.SignatureMatcher') as signature_matcher, \
+                    patch('office_art_sticker.StickerMatcher') as sticker_matcher, \
+                    patch('office_art_references.read_gray',
+                          return_value=np.zeros((120, 300), np.uint8)) as read:
+                ReferenceMatcher({'signature': [base / 'sig.png'],
+                                  'sticker': [base / 'legacy.png']})
+        signature_matcher.assert_called_once()
+        sticker_matcher.assert_called_once_with()
+        self.assertEqual([entry.args[0] for entry in read.call_args_list], [base / 'sig.png'])
 
     def test_office_art_with_no_references_never_falls_back_to_remote_image_matching(self):
         with TemporaryDirectory() as directory:
@@ -88,17 +116,13 @@ class ReferenceTests(unittest.TestCase):
                 result = plan(root, description_file=catalog)
                 client.assert_not_called()
             self.assertEqual(result['notice'], '')
-            # Even two exact visual crops cannot pass as a sticker without the name.
+            # Sticker photographs are legacy: an exact visual crop can never
+            # stand in for the offline typeface check.
             self.assertTrue(all(not row['project'] for row in result['rows']))
             self.assertTrue(all(row['office_art_checks']['sticker']['status'] == 'uncertain'
                                 for row in result['rows']))
-
-            # The same visual region cannot meet both requirements, even if two
-            # different reference filenames contain the exact same crop.
-            signature.save(base / 'sticker.png')
-            with patch('project_sort.OpenAI') as client:
-                self.assertFalse(any(r['project'] for r in plan(root, description_file=catalog)['rows']))
-                client.assert_not_called()
+            self.assertTrue(all(row['office_art_checks']['sticker']['font'] != 'brother_sofia'
+                                for row in result['rows']))
 
             # With non-image AI work in the same run, neither the private image
             # data nor the Office Art reference paths enter the AI request.

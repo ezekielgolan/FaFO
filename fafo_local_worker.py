@@ -77,7 +77,7 @@ def reject_duplicate_cases(paths):
 
 
 def run_offline_test(argv):
-    """Run the local Office Art reference check on three photos, offline and read-only."""
+    """Run the local Office Art check on three photos, offline and read-only."""
     parser = argparse.ArgumentParser(
         prog='fafo_local_worker.py test-office-art',
         description='Check the catalog Office Art reference crops against three local test photos. '
@@ -87,7 +87,7 @@ def run_offline_test(argv):
     parser.add_argument('--catalog', type=Path, required=True,
                         help='Catalog JSON that contains the Office Art reference crops.')
     parser.add_argument('--positive', type=Path, required=True,
-                        help='Test photo expected to match both the signature and the sticker crop.')
+                        help='Test photo expected to match the signature and the Brother Sofia font check.')
     parser.add_argument('--signature-only', type=Path, required=True,
                         help='Test photo expected to match only the signature crop.')
     parser.add_argument('--negative', type=Path, required=True,

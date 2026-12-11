@@ -49,14 +49,15 @@ def validate_offline(catalog, cases, *, signature_crops=None, inspect_dir=None):
     if len(sources) != 1:
         raise ValueError('Configure one Office Art reference set in the local catalog first.')
     name, paths = sources[0]
-    # Do not derive templates from test images. Detect exact reuse even when the
-    # reference is a separately saved lossless crop. Edited crops require provenance.
-    for mark in MARKS:
-        for path in paths[mark]:
-            ref = read_gray(path, sampling=False)
-            for photo in cases.values():
-                if contains_exact_crop(read_gray(photo, sampling=False), ref):
-                    raise ValueError('A reference duplicates content from a held-out photo. Use independent accepted pieces.')
+    # Do not derive the signature templates from test images. Detect exact reuse
+    # even when the reference is a separately saved lossless crop. Edited crops
+    # require provenance. Legacy sticker photos never feed an acceptance, so they
+    # are not read here.
+    for path in paths.get('signature', []):
+        ref = read_gray(path, sampling=False)
+        for photo in cases.values():
+            if contains_exact_crop(read_gray(photo, sampling=False), ref):
+                raise ValueError('A reference duplicates content from a held-out photo. Use independent accepted pieces.')
     matcher = ReferenceMatcher(paths)
     expectations = {'positive': (True, True, True), 'signature_only': (True, False, False),
                     'negative': (False, False, False)}
@@ -74,6 +75,7 @@ def validate_offline(catalog, cases, *, signature_crops=None, inspect_dir=None):
                       and (sticker['ocr'] == 'passed') == (label == 'positive'),
             'suggested_project': name if assigned else None, 'checks': checks,
             'stages': {'ocr': sticker['ocr'], 'lettering': sticker['lettering'],
+                       'font': sticker.get('font', 'not_checked'),
                        'signature_localization': sig.get('localization', 'not_checked'),
                        'stroke_match': sig.get('stroke_match', 'not_checked'),
                        'region_separation': checks['separate_regions']['status']},

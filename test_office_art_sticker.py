@@ -8,9 +8,9 @@ from unittest.mock import patch
 import numpy as np
 
 import office_art_sticker
-from office_art_sticker import (SHAPE_THRESHOLD, StickerMatcher, adjacent_pair,
-                                adjacent_pairs, line_angle, parse_vision_words,
-                                vision_command, vision_words)
+from office_art_sticker import (StickerMatcher, adjacent_pair, adjacent_pairs,
+                                line_angle, parse_vision_words, vision_command,
+                                vision_words)
 
 try:
     import cv2
@@ -286,216 +286,182 @@ class LineAngleTests(unittest.TestCase):
         self.assertEqual(line_angle((200, 0, 100, 10), (0, 0, 100, 10)), 0.0)
 
 
+class FakeFontModel:
+    """Test double: proves wiring only, never Brother Sofia accuracy."""
+
+    def __init__(self, verdict='brother_sofia', reason='The lettering was set in Brother Sofia.'):
+        self.verdict = verdict
+        self.reason = reason
+        self.regions = []
+
+    def classify(self, region):
+        self.regions.append(region)
+        return {'verdict': self.verdict, 'reason': self.reason,
+                'target_score': 0.9 if self.verdict == 'brother_sofia' else 0.4,
+                'best_other': 'Competing font', 'best_other_score': 0.3,
+                'margin': 0.1, 'glyph_count': 11}
+
+
 @unittest.skipIf(cv2 is None, 'Requires optional OpenCV')
 class StickerMatcherTests(unittest.TestCase):
-    def test_reference_ocr_validation_rejects_wrong_lettering(self):
-        reference = sticker_image(3, 5, 230)
-        responses = [[word('Anna', ANNA_BOX, 1), word('Smith', ANGELIS_BOX, 2)]]
-        run, calls = fake_vision(responses)
+    def test_text_found_and_target_font_passes(self):
+        candidate = sticker_image(3, 5, 60)
+        model = FakeFontModel()
+        run, calls = fake_vision([sticker_words()])
         with patch('office_art_sticker.vision_words', run):
-            with self.assertRaises(ValueError) as raised:
-                StickerMatcher([reference])
-        self.assertIn('Reference OCR validation failed', str(raised.exception))
-        # The bounded rotation search scans all four rotations before giving up.
-        self.assertEqual(len(calls), 4)
+            matcher = StickerMatcher(model)
+            diagnostic, boxes = matcher.check(candidate)
+        self.assertEqual(len(calls), 1)  # one OCR scan; no reference photos are read
+        self.assertEqual(diagnostic['status'], 'passed')
+        self.assertEqual(diagnostic['ocr'], 'passed')
+        self.assertEqual(diagnostic['lettering'], 'passed')
+        self.assertEqual(diagnostic['font'], 'brother_sofia')
+        self.assertEqual(diagnostic['rotation'], 0)
+        self.assertEqual(diagnostic['skew_degrees'], 0.0)
+        self.assertEqual(boxes, [(20, 40, 110, 76), (118, 40, 228, 76)])
+        self.assertEqual(diagnostic['word_boxes'], boxes)
+        self.assertEqual(len(model.regions), 1)
+        self.assertEqual(model.regions[0].ndim, 2)
+        self.assertGreater(int((model.regions[0] > 127).sum()), 0)
 
-    def test_reference_ocr_validation_rejects_unclear_letter_shapes(self):
-        blank = np.full((120, 300), 128, np.uint8)  # uniform gray, no ink anywhere
-        responses = [sticker_words()]
+    def test_a_competing_font_verdict_is_uncertain(self):
+        candidate = sticker_image(3, 5, 60)
+        model = FakeFontModel('other_font', 'The lettering matches another typeface more closely than Brother Sofia.')
+        run, _ = fake_vision([sticker_words()])
+        with patch('office_art_sticker.vision_words', run):
+            diagnostic, boxes = StickerMatcher(model).check(candidate)
+        self.assertEqual(diagnostic['status'], 'uncertain')
+        self.assertEqual(diagnostic['ocr'], 'passed')
+        self.assertEqual(diagnostic['lettering'], 'uncertain')
+        self.assertEqual(diagnostic['font'], 'other_font')
+        self.assertEqual(diagnostic['reason'], model.reason)
+        self.assertEqual(boxes, [(20, 40, 110, 76), (118, 40, 228, 76)])
+
+    def test_wrong_lettering_never_runs_the_font_check(self):
+        candidate = sticker_image(3, 5, 60)
+        model = FakeFontModel()
+        responses = [[word('Anna', ANNA_BOX, 1), word('Marcus', ANGELIS_BOX, 2)]]
         run, _ = fake_vision(responses)
         with patch('office_art_sticker.vision_words', run):
-            with self.assertRaises(ValueError) as raised:
-                StickerMatcher([blank])
-        self.assertIn('not clear enough', str(raised.exception))
+            diagnostic, boxes = StickerMatcher(model).check(candidate)
+        self.assertEqual(diagnostic['status'], 'uncertain')
+        self.assertIn('was not recognized', diagnostic['reason'])
+        self.assertEqual(diagnostic['font'], 'not_checked')
+        self.assertEqual(boxes, [])
+        self.assertEqual(model.regions, [])
 
-    def test_matching_lettering_passes_and_returns_candidate_boxes(self):
-        reference = sticker_image(3, 5, 230)
-        # Same letterforms, same layout, but a different background: only the
-        # shapes may be compared, never the surrounding background.
-        candidate = sticker_image(3, 5, 60, size=(400, 500), offset=(60, 150))
-        responses = [sticker_words(), sticker_words(offset=(60, 150))]
-        run, calls = fake_vision(responses)
+    def test_name_only_candidate_fails(self):
+        candidate = sticker_image(3, 5, 60)
+        model = FakeFontModel()
+        run, _ = fake_vision([[word('Anna', ANNA_BOX, 1)]])
         with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
-        self.assertEqual(len(calls), 2)  # one reference validation, one candidate scan
-        self.assertEqual(diagnostic['status'], 'passed')
-        self.assertIn('letter shapes match', diagnostic['reason'])
-        self.assertGreaterEqual(diagnostic['shape_score'], 0.6)
-        self.assertEqual(diagnostic['rotation'], 0)
-        self.assertEqual(diagnostic['skew_degrees'], 0.0)  # level boxes, nothing to straighten
-        self.assertEqual(boxes, [(80, 190, 170, 226), (178, 190, 288, 226)])
-        self.assertEqual(diagnostic['word_boxes'], boxes)
-        for left, top, right, bottom in boxes:
-            self.assertTrue(0 <= left < right <= 500 and 0 <= top < bottom <= 400)
+            diagnostic, boxes = StickerMatcher(model).check(candidate)
+        self.assertEqual(diagnostic['status'], 'uncertain')
+        self.assertIn('was not recognized', diagnostic['reason'])
+        self.assertEqual(boxes, [])
+        self.assertEqual(model.regions, [])
+
+    def test_unclear_letter_shapes_are_uncertain(self):
+        candidate = np.full((120, 300), 128, np.uint8)  # uniform gray, no ink
+        model = FakeFontModel()
+        run, _ = fake_vision([sticker_words()])
+        with patch('office_art_sticker.vision_words', run):
+            diagnostic, boxes = StickerMatcher(model).check(candidate)
+        self.assertEqual(diagnostic['status'], 'uncertain')
+        self.assertIn('not clear enough', diagnostic['reason'])
+        self.assertEqual(diagnostic['font'], 'unknown')
+        self.assertEqual(boxes, [(20, 40, 110, 76), (118, 40, 228, 76)])
+        self.assertEqual(model.regions, [])
+
+    def test_missing_font_model_fails_closed(self):
+        candidate = sticker_image(3, 5, 60)
+        run, _ = fake_vision([sticker_words()])
+        with patch.dict(os.environ, {'OFFICE_ART_FONT_MODEL': ''}), \
+                patch('office_art_sticker.vision_words', run):
+            diagnostic, boxes = StickerMatcher().check(candidate)
+        self.assertEqual(diagnostic['ocr'], 'passed')
+        self.assertEqual(diagnostic['status'], 'uncertain')
+        self.assertEqual(diagnostic['lettering'], 'not_configured')
+        self.assertEqual(diagnostic['font'], 'not_configured')
+        self.assertIn('Brother Sofia model not configured', diagnostic['reason'])
+        self.assertEqual(boxes, [(20, 40, 110, 76), (118, 40, 228, 76)])
 
     def test_rotated_candidate_is_detected_and_boxes_map_back(self):
-        reference = sticker_image(7, 11, 230)
         upright = sticker_image(7, 11, 60)
         candidate = np.rot90(upright, 1)  # sticker photographed sideways
         self.assertEqual(candidate.shape, (300, 120))
+        model = FakeFontModel()
         responses = [
-            sticker_words(),                                  # reference validation
             [word('vnna', (10, 10, 80, 30), 1)],              # rotation 0: unreadable
             sticker_words(),                                  # rotation 90: upright again
         ]
         run, calls = fake_vision(responses)
         with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
-        self.assertEqual(len(calls), 3)
+            diagnostic, boxes = StickerMatcher(model).check(candidate)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(diagnostic['status'], 'passed')
         self.assertEqual(diagnostic['rotation'], 90)
         # Axis-aligned bounds of the two words back in the original frame,
         # computed by hand for a 90 degree clockwise un-rotation.
         self.assertEqual(boxes, [(40, 190, 76, 280), (40, 72, 76, 182)])
+        self.assertEqual(len(model.regions), 1)
 
     def test_skewed_photos_are_straightened_by_geometry_and_still_pass(self):
-        # Both photos are tilted the same way; each is straightened from the
-        # geometry of its own OCR word boxes before the letterforms are compared.
-        reference, ref_matrix = tilted(sticker_image(3, 5, 230), 5.0, 230)
-        candidate, cand_matrix = tilted(sticker_image(3, 5, 60), 5.0, 60)
-        responses = [
-            [word('Anna', tilted_box(ANNA_BOX, ref_matrix), 1),
-             word('Angelis', tilted_box(ANGELIS_BOX, ref_matrix), 2)],
-            [word('Anna', tilted_box(ANNA_BOX, cand_matrix), 1),
-             word('Angelis', tilted_box(ANGELIS_BOX, cand_matrix), 2)],
-        ]
-        run, calls = fake_vision(responses)
+        candidate, matrix = tilted(sticker_image(3, 5, 60), 5.0, 60)
+        model = FakeFontModel()
+        responses = [[word('Anna', tilted_box(ANNA_BOX, matrix), 1),
+                      word('Angelis', tilted_box(ANGELIS_BOX, matrix), 2)]]
+        run, _ = fake_vision(responses)
         with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, _boxes = matcher.check(candidate)
-        self.assertEqual(len(calls), 2)
+            diagnostic, _boxes = StickerMatcher(model).check(candidate)
         self.assertEqual(diagnostic['status'], 'passed')
-        self.assertIn('letter shapes match', diagnostic['reason'])
-        self.assertGreaterEqual(diagnostic['shape_score'], SHAPE_THRESHOLD)
         # The tilt read off the two word boxes is reported and was undone
         # (about -5 degrees: the positive warp lifted the right-hand word).
         self.assertLessEqual(abs(diagnostic['skew_degrees'] + 5.0), 1.0)
+        self.assertEqual(len(model.regions), 1)
 
-    def test_oppositely_skewed_photos_still_match_after_straightening(self):
-        reference, ref_matrix = tilted(sticker_image(3, 5, 230), 5.0, 230)
-        candidate, cand_matrix = tilted(sticker_image(3, 5, 60), -5.0, 60)
-        responses = [
-            [word('Anna', tilted_box(ANNA_BOX, ref_matrix), 1),
-             word('Angelis', tilted_box(ANGELIS_BOX, ref_matrix), 2)],
-            [word('Anna', tilted_box(ANNA_BOX, cand_matrix), 1),
-             word('Angelis', tilted_box(ANGELIS_BOX, cand_matrix), 2)],
-        ]
+    def test_oppositely_skewed_photos_still_pass_after_straightening(self):
+        candidate, matrix = tilted(sticker_image(3, 5, 60), -5.0, 60)
+        model = FakeFontModel()
+        responses = [[word('Anna', tilted_box(ANNA_BOX, matrix), 1),
+                      word('Angelis', tilted_box(ANGELIS_BOX, matrix), 2)]]
         run, _ = fake_vision(responses)
         with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, _boxes = matcher.check(candidate)
+            diagnostic, _boxes = StickerMatcher(model).check(candidate)
         self.assertEqual(diagnostic['status'], 'passed')
-        self.assertGreaterEqual(diagnostic['shape_score'], SHAPE_THRESHOLD)
         self.assertGreater(diagnostic['skew_degrees'], 3.0)  # the tilt runs the other way
 
-    def test_wrong_lettering_fails_without_boxes(self):
-        reference = sticker_image(3, 5, 230)
-        candidate = sticker_image(3, 5, 60)
-        responses = [sticker_words(),
-                     [word('Anna', ANNA_BOX, 1), word('Marcus', ANGELIS_BOX, 2)]]
-        run, _ = fake_vision(responses)
-        with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
-        self.assertEqual(diagnostic['status'], 'uncertain')
-        self.assertIn('was not recognized', diagnostic['reason'])
-        self.assertEqual(boxes, [])
-
-    def test_name_only_candidate_fails(self):
-        reference = sticker_image(3, 5, 230)
-        candidate = sticker_image(3, 5, 60)
-        responses = [sticker_words(), [word('Anna', ANNA_BOX, 1)]]
-        run, _ = fake_vision(responses)
-        with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
-        self.assertEqual(diagnostic['status'], 'uncertain')
-        self.assertIn('was not recognized', diagnostic['reason'])
-        self.assertEqual(boxes, [])
-
-    def test_matching_words_with_wrong_letter_shapes_fail(self):
-        reference = sticker_image(3, 5, 230)
-        candidate = sticker_image(23, 27, 60)  # different scratch letterforms
-        responses = [sticker_words(), sticker_words()]
-        run, _ = fake_vision(responses)
-        with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
-        self.assertEqual(diagnostic['status'], 'uncertain')
-        self.assertIn('do not match the reference sticker', diagnostic['reason'])
-        self.assertLess(diagnostic['shape_score'], 0.6)
-        # The lettering was still located, so its boxes are reported.
-        self.assertEqual(boxes, [(20, 40, 110, 76), (118, 40, 228, 76)])
-
-    def test_unreadable_candidate_letter_shapes_are_uncertain(self):
-        reference = sticker_image(3, 5, 230)
-        candidate = np.full((120, 300), 128, np.uint8)  # blank, nothing to compare
-        responses = [sticker_words(), sticker_words()]
-        run, _ = fake_vision(responses)
-        with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
-        self.assertEqual(diagnostic['status'], 'uncertain')
-        self.assertIn('not clear enough to compare', diagnostic['reason'])
-        self.assertEqual(boxes, [(20, 40, 110, 76), (118, 40, 228, 76)])
-
     def test_low_confidence_ocr_is_ignored(self):
-        reference = sticker_image(3, 5, 230)
         candidate = sticker_image(3, 5, 60)
-        responses = [sticker_words(), sticker_words(conf=5.0)]
-        run, _ = fake_vision(responses)
+        model = FakeFontModel()
+        run, _ = fake_vision([sticker_words(conf=5.0)])
         with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
+            diagnostic, boxes = StickerMatcher(model).check(candidate)
         self.assertEqual(diagnostic['status'], 'uncertain')
         self.assertEqual(boxes, [])
+        self.assertEqual(model.regions, [])
 
     def test_missing_vision_helper_is_reported_not_raised(self):
-        reference = sticker_image(3, 5, 230)
         candidate = sticker_image(3, 5, 60)
-        responses = [sticker_words(), OSError('Apple Vision is unavailable locally')]
-        run, _ = fake_vision(responses)
+        model = FakeFontModel()
+        run, _ = fake_vision([OSError('Apple Vision is unavailable locally')])
         with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            diagnostic, boxes = matcher.check(candidate)
+            diagnostic, boxes = StickerMatcher(model).check(candidate)
         self.assertEqual(diagnostic['status'], 'uncertain')
         self.assertIn('OCR could not run locally', diagnostic['reason'])
+        self.assertEqual(diagnostic['font'], 'not_checked')
         self.assertEqual(boxes, [])
 
-    def test_reference_validation_needs_the_vision_helper(self):
-        reference = sticker_image(3, 5, 230)
-        with patch('office_art_sticker.vision_words',
-                   side_effect=OSError('Apple Vision is unavailable locally')):
-            with self.assertRaises(OSError):
-                StickerMatcher([reference])
-
     def test_invalid_inputs_are_rejected(self):
-        reference = sticker_image(3, 5, 230)
-        run, _ = fake_vision([sticker_words()])
-        with patch('office_art_sticker.vision_words', run):
-            matcher = StickerMatcher([reference])
-            bad_references = [
-                ([], 'empty list'),
-                ([np.zeros((10, 10), np.uint8)], 'too small'),
-                ([np.full((120, 300), 3.0, np.float32)], 'float array'),
-                ([np.zeros((120, 300, 3), np.uint8)], 'colour array'),
-                ([np.zeros((120, 300), np.int32)], 'int32 array'),
-                ([np.zeros((120, 300)).tolist()], 'plain nested lists'),
-            ]
-            for bad, label in bad_references:
-                with self.subTest(reference=label):
-                    with self.assertRaises(ValueError):
-                        StickerMatcher(bad)
-            for bad in (np.full((120, 300), 3.0, np.float32),
-                        np.zeros((120, 300, 3), np.uint8),
-                        np.zeros((10, 10), np.uint8)):
-                with self.subTest(bad=bad.shape):
-                    with self.assertRaises(ValueError):
-                        matcher.check(bad)
-            with self.assertRaises(ValueError):
-                matcher.check(np.zeros((120, 300)).tolist())
+        matcher = StickerMatcher(FakeFontModel())
+        for bad in (np.full((120, 300), 3.0, np.float32),
+                    np.zeros((120, 300, 3), np.uint8),
+                    np.zeros((10, 10), np.uint8)):
+            with self.subTest(bad=bad.shape):
+                with self.assertRaises(ValueError):
+                    matcher.check(bad)
+        with self.assertRaises(ValueError):
+            matcher.check(np.zeros((120, 300)).tolist())
 
 
 if __name__ == '__main__':

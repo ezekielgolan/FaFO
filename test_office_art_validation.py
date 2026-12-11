@@ -1,5 +1,6 @@
 """Integration checks with invented marks, not genuine handwriting or Sofia samples."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -69,14 +70,25 @@ class IntegrationTests(unittest.TestCase):
     @unittest.skipUnless(cv2 is not None, 'requires OpenCV')
     def test_offline_cases_with_recorded_word_geometry(self):
         from office_art_validation import validate_offline
-        from test_office_art_sticker import sticker_image, sticker_words
+        from test_office_art_font import COMPETING, TARGET, line_render, write_model
         from test_office_art_signature import scribble
+        from test_office_art_sticker import ANNA_BOX, ANGELIS_BOX, sticker_words
 
         with TemporaryDirectory() as directory:
             base = Path(directory)
+            model_dir = write_model(base / 'font-model', TARGET, [COMPETING])
             signature = scribble(7)
             cv2.imwrite(str(base / 'sig.png'), signature)
-            cv2.imwrite(str(base / 'label.png'), sticker_image(1, 2, 246))
+            # A synthetic target-font label: the typeface verdict comes from the
+            # glyph model, never from a photograph of the sticker.
+            label = np.full((120, 300), 246, np.uint8)
+            for text, box in (('Anna', ANNA_BOX), ('Angelis', ANGELIS_BOX)):
+                left, top, width, height = box
+                rendered = cv2.resize(line_render(text, TARGET), (width, height),
+                                      interpolation=cv2.INTER_AREA)
+                region = label[top:top + height, left:left + width]
+                region[rendered > 40] = 30
+            cv2.imwrite(str(base / 'label.png'), label)
             catalog = base / 'catalog.json'
             catalog.write_text(json.dumps([dict(name='Anna Angelis - Office Art', note='Requires two marks.',
                 office_art_references=dict(signature=['sig.png'], sticker=['label.png']))]))
@@ -86,34 +98,52 @@ class IntegrationTests(unittest.TestCase):
                 if i < 2:
                     photo[40:140, 40:280] = np.minimum(photo[40:140, 40:280], signature)
                 if i == 0:
-                    photo[220:340, 400:700] = sticker_image(1, 2, 230)
+                    # Same lettering on a different background, so the legacy
+                    # catalog sticker crop is not an exact copy of this photo.
+                    placed = np.full_like(label, 228)
+                    placed[label < 128] = 30
+                    photo[220:340, 400:700] = placed
                 cases[key] = base / (key + '.png')
                 cv2.imwrite(str(cases[key]), photo)
-            # Only the native OCR boundary is stubbed: use reference, then positive
-            # geometry; neither control has any OCR words at any orientation.
+            # Only the native OCR boundary is stubbed: the positive case's word
+            # geometry; the controls have no OCR words at any orientation.
             def quad_words(offset):
                 words = sticker_words(offset)
                 for word in words:
                     x, y, w, h = (word[k] for k in ('left', 'top', 'width', 'height'))
                     word['corners'] = ((x, y), (x+w, y), (x+w, y+h), (x, y+h))
                 return words
-            geom = iter([quad_words((0, 0)), quad_words((400, 220))])
-            with patch('office_art_sticker.vision_words', side_effect=lambda img: next(geom, [])):
+            geom = iter([quad_words((400, 220))])
+            with patch.dict(os.environ, {'OFFICE_ART_FONT_MODEL': str(model_dir)}), \
+                    patch('office_art_sticker.vision_words', side_effect=lambda img: next(geom, [])):
                 report = validate_offline(catalog, cases, signature_crops={'positive': base / 'sig.png'},
                                           inspect_dir=base / 'inspection')
             self.assertTrue(report['passed'], json.dumps(report))
             row = report['cases']['positive']
             self.assertEqual(row['stages'], dict(ocr='passed', lettering='passed',
-                signature_localization='candidates_found', stroke_match='passed', region_separation='passed'))
+                font='brother_sofia', signature_localization='candidates_found',
+                stroke_match='passed', region_separation='passed'))
             self.assertTrue(row['supplied_crop_only']['diagnostic_only'])
             self.assertEqual(report['cases']['negative']['stages']['stroke_match'], 'not_checked')
+
+            # Without a validated local model the same positive fails closed.
+            geom = iter([quad_words((400, 220))])
+            with patch.dict(os.environ, {}, clear=True), \
+                    patch('office_art_sticker.vision_words', side_effect=lambda img: next(geom, [])):
+                closed = validate_offline(catalog, cases)
+            self.assertFalse(closed['passed'])
+            self.assertEqual(closed['cases']['positive']['stages']['ocr'], 'passed')
+            self.assertEqual(closed['cases']['positive']['stages']['font'], 'not_configured')
+            self.assertEqual(closed['cases']['positive']['stages']['lettering'], 'not_configured')
 
     @unittest.skipUnless(cv2 is not None and sys.platform == 'darwin', 'requires OpenCV and macOS Apple Vision')
     def test_real_offline_worker_and_held_out_crop_rejection(self):
         # Render every input independently, with different paper levels; no photo is
         # used to create the references. The test font and line are stand-ins only.
+        from test_office_art_font import COMPETING, TARGET, write_model
+
         def label(image, at):
-            cv2.putText(image, 'Anna Angelis', at, cv2.FONT_HERSHEY_SIMPLEX, 1.45, 30, 2, cv2.LINE_AA)
+            cv2.putText(image, 'Anna Angelis', at, TARGET, 1.45, 30, 2, cv2.LINE_AA)
 
         def stroke(image, x, y):
             points = [(10, 40), (32, 15), (26, 49), (49, 29), (65, 42), (88, 14),
@@ -126,6 +156,7 @@ class IntegrationTests(unittest.TestCase):
                 ref = np.full((85, width), gray, np.uint8)
                 stroke(ref, 0, 0) if mark == 'signature' else label(ref, (20, 59))
                 cv2.imwrite(str(base / f'{mark}.png'), ref)
+            model_dir = write_model(base / 'font-model', TARGET, [COMPETING])
             catalog = base / 'catalog.json'
             catalog.write_text(json.dumps([{'name': 'Anna Angelis - Office Art', 'note': 'Both marks required.',
                                             'office_art_references': {'sticker': ['sticker.png'],
@@ -142,7 +173,8 @@ class IntegrationTests(unittest.TestCase):
                 cv2.imwrite(str(path), photo)
                 cmd.extend(['--' + case, str(path)])
             files_before = {p.name: p.read_bytes() for p in base.iterdir()}
-            run = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            env = {**os.environ, 'OFFICE_ART_FONT_MODEL': str(model_dir)}
+            run = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
             self.assertEqual(run.returncode, 0, run.stderr or run.stdout)
             self.assertEqual(files_before, {p.name: p.read_bytes() for p in base.iterdir()})
             results = json.loads(run.stdout)['cases']
@@ -152,11 +184,13 @@ class IntegrationTests(unittest.TestCase):
             # Same readable words, but a different manufactured test typeface.
             from office_art_sticker import StickerMatcher
             different = np.full((120, 600), 238, np.uint8)
-            cv2.putText(different, 'Anna Angelis', (20, 65), cv2.FONT_HERSHEY_TRIPLEX, 1.45, 22, 2, cv2.LINE_AA)
-            lettering, _ = StickerMatcher([cv2.imread(str(base / 'sticker.png'), 0)]).check(different)
-            self.assertEqual((lettering['ocr'], lettering['lettering']), ('passed', 'uncertain'))
+            cv2.putText(different, 'Anna Angelis', (20, 65), cv2.FONT_HERSHEY_SCRIPT_COMPLEX,
+                        1.45, 22, 2, cv2.LINE_AA)
+            with patch.dict(os.environ, {'OFFICE_ART_FONT_MODEL': str(model_dir)}):
+                lettering, _ = StickerMatcher().check(different)
+            self.assertEqual((lettering['ocr'], lettering['font']), ('passed', 'other_font'))
             held_out = cv2.imread(str(base / 'positive.png'), cv2.IMREAD_GRAYSCALE)
             cv2.imwrite(str(base / 'signature.png'), held_out[50:125, 40:250])
-            reused = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            reused = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(reused.returncode, 2)
             self.assertIn('held-out photo', reused.stderr)

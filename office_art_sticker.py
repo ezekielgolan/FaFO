@@ -1,18 +1,15 @@
-"""Offline sticker check: OCR localization plus letter-shape comparison.
+"""Offline sticker check: OCR localization, then a separate typeface verdict.
 
-This module helps decide whether a candidate image contains the acceptance
-sticker used by the Office Art project: a Brother P-touch label printed in the
-"Sofia 22.5" typeface that reads exactly "Anna Angelis".  The genuine sticker
-reference crops are supplied by the caller as grayscale uint8 arrays; no
-genuine images are bundled here and nothing is ever downloaded.
+This module decides whether a candidate image contains the acceptance sticker
+used by the Office Art project: a Brother P-touch label printed in Brother
+Sofia that reads exactly "Anna Angelis".  The two questions are kept apart on
+purpose:
 
-How it works, entirely offline:
-
-1. Localization uses the native Apple Vision framework on the local Mac,
-   through the bundled Swift helper ``vision_ocr_words.swift`` (a plain
-   subprocess, no third-party Python wrapper and no network access).  Vision
-   runs on-device and reports every recognized word with a bounding box; there
-   is deliberately *no* tesseract fallback.  The helper's word boxes are
+1. **Text detection.** Localization uses the native Apple Vision framework on
+   the local Mac, through the bundled Swift helper ``vision_ocr_words.swift``
+   (a plain subprocess, no third-party Python wrapper and no network access).
+   Vision runs on-device and reports every recognized word with a bounding box;
+   there is deliberately *no* tesseract fallback.  The helper's word boxes are
    normalized Vision coordinates (origin at the bottom-left, y growing
    upwards); they are mapped here to pixel boxes with a top-left origin and
    to reading order (line, then position along the line).  The mapped words
@@ -20,61 +17,53 @@ How it works, entirely offline:
    text line.  Detection is bounded: only OCR word boxes are considered, and
    only at a small bounded set of rotations (0, 90, 180, 270 degrees), so a
    sticker photographed sideways is still found while the search stays cheap.
-2. Each Vision word quadrilateral is warped into reading orientation before
-   extracting ink. For axis-aligned word records without corner geometry,
-   the two word centres provide a bounded estimate of baseline tilt.
-3. The lettering pixels inside each matched word box are reduced to a
-   normalized, polarity-corrected binary ink mask (Otsu threshold on the
-   straightened word crop only, ink forced to white, tight-cropped to the
-   ink).  This keeps the comparison shape-only: background colour, tape
-   texture and exposure are discarded rather than compared.
-4. The candidate masks are compared against the masks extracted from the
-   genuine reference crops with foreground Dice overlap.  The verdict is
-   deliberately conservative: anything short of a clear lettering match plus a
-   clear shape match is reported as ``'uncertain'``, never as ``'passed'``.
+2. **Typeface verification.** Each Vision word quadrilateral is warped into
+   reading orientation before extracting ink, and the two word ink masks are
+   composed into one rectified text line.  That line is handed to
+   ``office_art_font``, which compares glyph shapes against locally configured,
+   verified Brother Sofia glyph renders and competing fonts.  OCR text,
+   confidence and Vision's ability to read the font are never treated as
+   evidence of the typeface, and no photograph of a sticker is compared against
+   another photograph.  Without a valid local model the check reports
+   "Brother Sofia model not configured" and fails closed.
 
 Limitations:
 
 - Requires macOS with the Apple Vision framework (macOS 13 or newer for
   word bounding boxes) and the local ``swift`` runtime, or a prebuilt helper
   binary exported as ``OFFICE_ART_VISION_OCR``.  There is no tesseract
-  fallback: without Apple Vision no reference can be validated and every
-  candidate is ``'uncertain'``.
+  fallback: without Apple Vision no candidate is validated.
 - Only multiples of 90 degrees plus whatever small in-plane tilt the word-box
   geometry reveals (bounded by ``MAX_LINE_TILT_DEGREES``) are handled;
   arbitrary in-plane angles are not detected.
 - The words must be recognized exactly, case-sensitively, and adjacent on one
   line; decorative lettering or heavy distortion falls back to ``'uncertain'``.
-- Shape-only comparison cannot prove the typeface; it can only say how closely
-  the extracted letterforms resemble the genuine reference letterforms.
+- The typeface verdict needs good input quality and a clear margin over the
+  competing fonts; ambiguous lettering is reported as ``'unknown'``.
 """
 
 import math
 import subprocess
 
+from office_art_font import NOT_CONFIGURED_REASON
+
 EXPECTED_WORDS = ('Anna', 'Angelis')
 ROTATIONS = (0, 90, 180, 270)
-SHAPE_THRESHOLD = 0.80  # minimum foreground Dice for both words on one reference
-CANVAS_HEIGHT = 64
-CANVAS_WIDTH = 320
 MIN_WORD_CONFIDENCE = 70.0
 MIN_WORD_WIDTH = 4
 MIN_WORD_HEIGHT = 6
 MIN_INK_FRACTION = 0.02
 MAX_INK_FRACTION = 0.75
 MAX_IMAGE_SIDE = 6000
-MAX_REFERENCES = 8
 OCR_TIMEOUT_SECONDS = 15
 VISION_HELPER = 'vision_ocr_words.swift'
 MIN_SKEW_DEGREES = 0.5    # tilts below this are ignored (no straightening)
 MAX_LINE_TILT_DEGREES = 15.0  # tilts beyond this are not straightened
 
-PASS_REASON = ('The candidate shows the exact adjacent "Anna Angelis" sticker '
-               'lettering and its letter shapes match the reference sticker.')
-SHAPE_REASON = ('The candidate shows the exact adjacent "Anna Angelis" sticker '
-                'lettering, but its letter shapes do not match the reference sticker closely enough.')
-UNCLEAR_REASON = ('The candidate lettering was found, but its letter shapes are '
-                  'not clear enough to compare with the reference sticker.')
+PASS_REASON = ('The candidate shows the exact adjacent "Anna Angelis" lettering '
+               'and the offline typeface check identified Brother Sofia.')
+UNCLEAR_REASON = ('The candidate lettering was found, but its shapes are not '
+                  'clear enough for a typeface check.')
 MISSING_REASON = ('The exact adjacent "Anna Angelis" sticker lettering was not '
                   'recognized in the candidate image.')
 
@@ -219,79 +208,104 @@ def line_angle(first, second):
 
 
 class StickerMatcher:
-    """Compare candidate lettering against genuine sticker reference crops.
+    """Locate the exact sticker words, then verify the typeface separately.
 
-    ``StickerMatcher(reference_images)`` takes a non-empty list of grayscale
-    uint8 numpy arrays, each a crop of a genuine Brother P-touch Sofia 22.5
-    acceptance sticker.  Every reference is validated first: local Apple
-    Vision OCR must recognize the exact adjacent words "Anna" and "Angelis"
-    in it and its letter shapes must be clear enough to compare.
+    ``StickerMatcher()`` loads the offline glyph model configured through
+    ``OFFICE_ART_FONT_MODEL``.  Sticker photographs are deliberately not
+    accepted as references: one photo cannot establish which font was printed.
     ``.check(candidate)`` returns ``(diagnostic, boxes)`` where ``diagnostic``
-    is a dict with at least ``status`` (``'passed'`` or ``'uncertain'``) and
-    ``reason``, and ``boxes`` is a list of axis-aligned
-    ``(left, top, right, bottom)`` tuples for the located candidate lettering
-    (empty when nothing was located).
+    has ``status`` (``'passed'`` or ``'uncertain'``), ``ocr``, ``lettering``
+    and ``font`` (``'brother_sofia'``, ``'other_font'``, ``'unknown'`` or
+    ``'not_configured'``), and ``boxes`` lists the located candidate lettering
+    as axis-aligned ``(left, top, right, bottom)`` tuples.
     """
 
-    def __init__(self, reference_images):
+    def __init__(self, model=None):
         import cv2
         import numpy as np
 
         self.cv, self.np = cv2, np
-        if not isinstance(reference_images, (list, tuple)) \
-                or not 1 <= len(reference_images) <= MAX_REFERENCES:
-            raise ValueError(f'Provide one to {MAX_REFERENCES} sticker reference images.')
-        self.references = []
-        for index, image in enumerate(reference_images):
-            self._validate(image, f'Reference {index + 1}')
-            located = next(self._locations(image), None)
-            if located is None:
-                raise ValueError('Reference OCR validation failed: a reference does not '
-                                 'show the exact adjacent sticker lettering "Anna Angelis".')
-            degrees, boxes, corners = located
-            upright = self._rotated(image, degrees)
-            angle = line_angle(*boxes)
-            shapes = [self._canonical(self._word_ink(upright, box, quad, angle)) for box, quad in zip(boxes, corners)]
-            if any(shape is None for shape in shapes):
-                raise ValueError('Reference OCR validation failed: the letter shapes in a '
-                                 'reference are not clear enough to compare.')
-            self.references.append(shapes)
+        self.model = model
+        self.model_error = None
+        if self.model is None:
+            try:
+                from office_art_font import load_model
+                self.model = load_model()
+            except (ImportError, OSError, RuntimeError, ValueError) as error:
+                self.model_error = str(error) or NOT_CONFIGURED_REASON
 
     def check(self, candidate):
-        """Check one candidate image for the genuine sticker lettering."""
+        """Check one candidate image for the sticker lettering and typeface."""
         self._validate(candidate, 'The candidate image')
         best = None
         try:
             for degrees, boxes, corners in self._locations(candidate):
-                result = self._check_shapes(candidate, degrees, boxes, corners)
+                result = self._check_font(candidate, degrees, boxes, corners)
                 if result[0]['status'] == 'passed':
                     return result
-                if best is None or result[0].get('shape_score', 0) > best[0].get('shape_score', 0):
+                if best is None or self._rank(result[0]) > self._rank(best[0]):
                     best = result
         except (OSError, RuntimeError, subprocess.SubprocessError):
             return {'status': 'uncertain', 'ocr': 'unavailable', 'lettering': 'not_checked',
-                    'reason': 'Sticker OCR could not run locally.'}, []
+                    'font': 'not_checked', 'reason': 'Sticker OCR could not run locally.'}, []
         return best or ({'status': 'uncertain', 'ocr': 'uncertain', 'lettering': 'not_checked',
-                         'reason': MISSING_REASON}, [])
+                         'font': 'not_checked', 'reason': MISSING_REASON}, [])
 
-    def _check_shapes(self, candidate, degrees, boxes, corners):
+    @staticmethod
+    def _rank(diagnostic):
+        return diagnostic.get('ocr') == 'passed', diagnostic.get('font_score', -1.0)
+
+    def _check_font(self, candidate, degrees, boxes, corners):
         candidate_boxes = [self._original_box(box, candidate.shape, degrees) for box in boxes]
         upright = self._rotated(candidate, degrees)
         angle = line_angle(*boxes)
-        shapes = [self._canonical(self._word_ink(upright, box, quad, angle)) for box, quad in zip(boxes, corners)]
-        diagnostic = {'ocr': 'passed', 'lettering': 'uncertain', 'rotation': degrees,
-                      'skew_degrees': round(angle, 1), 'word_boxes': candidate_boxes}
+        shapes = [self._word_ink(upright, box, quad, angle)
+                  for box, quad in zip(boxes, corners)]
+        diagnostic = {'ocr': 'passed', 'lettering': 'uncertain', 'font': 'unknown',
+                      'rotation': degrees, 'skew_degrees': round(angle, 1),
+                      'word_boxes': candidate_boxes}
         if any(shape is None for shape in shapes):
             diagnostic.update(status='uncertain', reason=UNCLEAR_REASON)
             return diagnostic, candidate_boxes
-        score = max(min(self._shape_score(a, b) for a, b in zip(shapes, ref)) for ref in self.references)
-        diagnostic['lettering'] = 'passed' if score >= SHAPE_THRESHOLD else 'uncertain'
-        diagnostic.update(
-            status='passed' if score >= SHAPE_THRESHOLD else 'uncertain',
-            reason=PASS_REASON if score >= SHAPE_THRESHOLD else SHAPE_REASON,
-            shape_score=round(score, 3),
-        )
+        if self.model_error:
+            diagnostic.update(status='uncertain', lettering='not_configured',
+                              font='not_configured', reason=self.model_error)
+            return diagnostic, candidate_boxes
+        result = self.model.classify(self._line_region(shapes))
+        diagnostic.update(font=result['verdict'], font_reason=result['reason'],
+                          font_score=result.get('target_score'))
+        for key in ('best_other', 'best_other_score', 'margin', 'glyph_count'):
+            if key in result:
+                diagnostic['font_' + key] = result[key]
+        passed = result['verdict'] == 'brother_sofia'
+        diagnostic.update(status='passed' if passed else 'uncertain',
+                          lettering='passed' if passed else 'uncertain',
+                          reason=PASS_REASON if passed else result['reason'])
         return diagnostic, candidate_boxes
+
+    def _line_region(self, masks):
+        """Compose the rectified word masks into one upright text line.
+
+        Each word is scaled uniformly to a common height, which keeps every
+        glyph's width proportions; a fixed word gap separates them.  The font
+        verifier segments this line into glyphs, so no whole-word photograph
+        comparison happens anywhere.
+        """
+        cv, np = self.cv, self.np
+        height = max(mask.shape[0] for mask in masks)
+        scaled = []
+        for mask in masks:
+            mask_height, mask_width = mask.shape
+            width = max(1, int(round(mask_width * height / mask_height)))
+            scaled.append(cv.resize(mask, (width, height), interpolation=cv.INTER_AREA))
+        gap = max(4, int(round(height * 0.5)))
+        total = sum(mask.shape[1] for mask in scaled) + gap * (len(scaled) - 1)
+        canvas = np.zeros((height, total), np.uint8)
+        left = 0
+        for mask in scaled:
+            canvas[:, left:left + mask.shape[1]] = mask
+            left += mask.shape[1] + gap
+        return canvas
 
     def _validate(self, image, label):
         if not isinstance(image, self.np.ndarray) or image.ndim != 2 \
@@ -310,8 +324,8 @@ class StickerMatcher:
 
     def _locations(self, image):
         """OCR the image at each bounded rotation until the exact adjacent
-        lettering is found.  Returns (degrees, (anna_box, angelis_box)) with
-        boxes as (left, top, width, height) in the rotated frame, or None."""
+        lettering is found.  Yields (degrees, (anna_box, angelis_box), corners)
+        with boxes as (left, top, width, height) in the rotated frame."""
         for degrees in ROTATIONS:
             words = vision_words(self._rotated(image, degrees))
             words = [word for word in words
@@ -406,23 +420,3 @@ class StickerMatcher:
         if not MIN_INK_FRACTION <= ink_fraction <= MAX_INK_FRACTION:
             return None
         return tight
-
-    def _canonical(self, mask):
-        """Scale a mask to a fixed-height, centered canvas for comparison."""
-        cv, np = self.cv, self.np
-        if mask is None:
-            return None
-        height, width = mask.shape
-        target_width = int(round(width * CANVAS_HEIGHT / height))
-        if not MIN_WORD_WIDTH <= target_width <= CANVAS_WIDTH:
-            return None
-        scaled = cv.resize(mask, (target_width, CANVAS_HEIGHT), interpolation=cv.INTER_AREA)
-        canvas = np.zeros((CANVAS_HEIGHT, CANVAS_WIDTH), np.uint8)
-        offset = (CANVAS_WIDTH - target_width) // 2
-        canvas[:, offset:offset + target_width] = scaled
-        return canvas
-
-    def _shape_score(self, candidate, reference):
-        """Shape-only similarity of two canonical masks (1.0 for identical)."""
-        first, second = candidate > 127, reference > 127
-        return 2.0 * int((first & second).sum()) / (int(first.sum()) + int(second.sum()) or 1)
