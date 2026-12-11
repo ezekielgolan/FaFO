@@ -322,7 +322,8 @@ class StickerMatcherTests(unittest.TestCase):
         self.assertEqual(diagnostic['word_boxes'], boxes)
         self.assertEqual(len(model.regions), 1)
         self.assertEqual(model.regions[0].ndim, 2)
-        self.assertGreater(int((model.regions[0] > 127).sum()), 0)
+        self.assertEqual(int(model.regions[0][0, 0]), 255)
+        self.assertTrue(((model.regions[0] > 0) & (model.regions[0] < 255)).any())
 
     def test_a_competing_font_verdict_is_uncertain(self):
         candidate = sticker_image(3, 5, 60)

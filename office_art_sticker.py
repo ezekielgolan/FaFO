@@ -18,9 +18,9 @@ purpose:
    only at a small bounded set of rotations (0, 90, 180, 270 degrees), so a
    sticker photographed sideways is still found while the search stays cheap.
 2. **Typeface verification.** Each Vision word quadrilateral is warped into
-   reading orientation before extracting ink, and the two word ink masks are
-   composed into one rectified text line.  That line is handed to
-   ``office_art_font``, which compares glyph shapes against locally configured,
+   reading orientation, and the two grayscale crops are composed into one
+   rectified text line. ``office_art_font`` confirms the exact text on that
+   line before comparing glyph shapes against locally configured,
    verified Brother Sofia glyph renders and competing fonts.  OCR text,
    confidence and Vision's ability to read the font are never treated as
    evidence of the typeface, and no photograph of a sticker is compared against
@@ -143,8 +143,8 @@ def parse_vision_words(payload, shape):
     return words
 
 
-def vision_words(image):
-    """OCR one grayscale uint8 image with the native offline Apple Vision helper."""
+def _vision_payload(image):
+    """Run the offline Apple Vision helper on one grayscale uint8 image."""
     import cv2
     import json
 
@@ -156,10 +156,31 @@ def vision_words(image):
     if run.returncode:
         raise RuntimeError('The local Apple Vision OCR helper did not run.')
     try:
-        payload = json.loads(run.stdout.decode('utf-8', errors='replace'))
+        return json.loads(run.stdout.decode('utf-8', errors='replace'))
     except ValueError:
         raise RuntimeError('The local Apple Vision OCR helper returned unusable output.')
-    return parse_vision_words(payload, image.shape)
+
+
+def vision_words(image):
+    """Return localized words from the offline Apple Vision helper."""
+    return parse_vision_words(_vision_payload(image), image.shape)
+
+
+def vision_lines(image):
+    """Return full Vision line strings and confidences, or no usable reading."""
+    payload = _vision_payload(image)
+    lines = payload.get('lines') if isinstance(payload, dict) else None
+    if not isinstance(lines, list):
+        return []
+    result = []
+    for line in lines:
+        if not isinstance(line, dict) or not isinstance(line.get('text'), str):
+            return []
+        confidence = line.get('conf')
+        if type(confidence) not in (int, float):
+            return []
+        result.append((line['text'], confidence))
+    return result
 
 
 def adjacent_pairs(words):
@@ -253,25 +274,26 @@ class StickerMatcher:
 
     @staticmethod
     def _rank(diagnostic):
-        return diagnostic.get('ocr') == 'passed', diagnostic.get('font_score', -1.0)
+        score = diagnostic.get('font_score')
+        return diagnostic.get('ocr') == 'passed', score if score is not None else -1.0
 
     def _check_font(self, candidate, degrees, boxes, corners):
         candidate_boxes = [self._original_box(box, candidate.shape, degrees) for box in boxes]
         upright = self._rotated(candidate, degrees)
         angle = line_angle(*boxes)
-        shapes = [self._word_ink(upright, box, quad, angle)
-                  for box, quad in zip(boxes, corners)]
+        words = [self._rectified_word(upright, box, quad, angle)
+                 for box, quad in zip(boxes, corners)]
         diagnostic = {'ocr': 'passed', 'lettering': 'uncertain', 'font': 'unknown',
                       'rotation': degrees, 'skew_degrees': round(angle, 1),
                       'word_boxes': candidate_boxes}
-        if any(shape is None for shape in shapes):
+        if any(shape is None for shape in words):
             diagnostic.update(status='uncertain', reason=UNCLEAR_REASON)
             return diagnostic, candidate_boxes
         if self.model_error:
             diagnostic.update(status='uncertain', lettering='not_configured',
                               font='not_configured', reason=self.model_error)
             return diagnostic, candidate_boxes
-        result = self.model.classify(self._line_region(shapes))
+        result = self.model.classify(self._line_region(words))
         diagnostic.update(font=result['verdict'], font_reason=result['reason'],
                           font_score=result.get('target_score'))
         for key in ('best_other', 'best_other_score', 'margin', 'glyph_count'):
@@ -283,8 +305,8 @@ class StickerMatcher:
                           reason=PASS_REASON if passed else result['reason'])
         return diagnostic, candidate_boxes
 
-    def _line_region(self, masks):
-        """Compose the rectified word masks into one upright text line.
+    def _line_region(self, words):
+        """Compose the rectified grayscale words into one upright text line.
 
         Each word is scaled uniformly to a common height, which keeps every
         glyph's width proportions; a fixed word gap separates them.  The font
@@ -292,19 +314,19 @@ class StickerMatcher:
         comparison happens anywhere.
         """
         cv, np = self.cv, self.np
-        height = max(mask.shape[0] for mask in masks)
+        height = max(word.shape[0] for word in words)
         scaled = []
-        for mask in masks:
-            mask_height, mask_width = mask.shape
-            width = max(1, int(round(mask_width * height / mask_height)))
-            scaled.append(cv.resize(mask, (width, height), interpolation=cv.INTER_AREA))
+        for word in words:
+            word_height, word_width = word.shape
+            width = max(1, int(round(word_width * height / word_height)))
+            scaled.append(cv.resize(word, (width, height), interpolation=cv.INTER_AREA))
         gap = max(4, int(round(height * 0.5)))
-        total = sum(mask.shape[1] for mask in scaled) + gap * (len(scaled) - 1)
-        canvas = np.zeros((height, total), np.uint8)
-        left = 0
-        for mask in scaled:
-            canvas[:, left:left + mask.shape[1]] = mask
-            left += mask.shape[1] + gap
+        total = sum(word.shape[1] for word in scaled) + gap * (len(scaled) - 1)
+        canvas = np.full((height + 2 * gap, total + 2 * gap), 255, np.uint8)
+        left = gap
+        for word in scaled:
+            canvas[gap:gap + height, left:left + word.shape[1]] = word
+            left += word.shape[1] + gap
         return canvas
 
     def _validate(self, image, label):
@@ -359,10 +381,10 @@ class StickerMatcher:
         xs, ys = zip(*points)
         return (min(xs), min(ys), max(xs), max(ys))
 
-    def _word_ink(self, image, box, corners, angle):
-        """Rectify the actual Vision word quadrilateral before extracting its ink."""
+    def _rectified_word(self, image, box, corners, angle):
+        """Rectify the actual Vision word quadrilateral before selecting its grayscale crop."""
         if corners is None:
-            return self._letter_mask(image, box, angle)
+            return self._grayscale_word(image, box, angle)
         cv, np = self.cv, self.np
         src = np.float32(corners)
         if not cv.isContourConvex(src):
@@ -374,7 +396,7 @@ class StickerMatcher:
         dst = np.float32([(0, 0), (w-1, 0), (w-1, h-1), (0, h-1)])
         upright = cv.warpPerspective(image, cv.getPerspectiveTransform(src, dst), (w, h),
                                      borderMode=cv.BORDER_REPLICATE)
-        return self._letter_mask(upright, (0, 0, w, h))
+        return self._grayscale_word(upright, (0, 0, w, h))
 
     def _straighten(self, crop, angle):
         """Undo the estimated line tilt of a word crop by rotating it around
@@ -385,10 +407,12 @@ class StickerMatcher:
         return cv.warpAffine(crop, matrix, (width, height), flags=cv.INTER_LINEAR,
                              borderMode=cv.BORDER_REPLICATE)
 
-    def _letter_mask(self, image, box, angle=0.0):
-        """Reduce the word crop at ``box`` to a tight, polarity-corrected binary
-        ink mask (ink white on black), straightened by the line tilt ``angle``
-        first.  Returns None when the crop is unusable."""
+    def _grayscale_word(self, image, box, angle=0.0):
+        """Tighten and normalize the grayscale word crop after straightening.
+
+        Use the ink mask only to locate ink and check crop quality; retain
+        grayscale pixels for the verifier's OCR and subsequent segmentation.
+        """
         cv, np = self.cv, self.np
         left, top, width, height = box
         if abs(angle) >= MIN_SKEW_DEGREES:
@@ -407,7 +431,8 @@ class StickerMatcher:
         blurred = cv.GaussianBlur(crop, (3, 3), 0)
         _, binary = cv.threshold(blurred, 0, 255, cv.THRESH_BINARY | cv.THRESH_OTSU)
         border = np.concatenate((binary[0, :], binary[-1, :], binary[:, 0], binary[:, -1]))
-        if np.median(border) >= 128:
+        dark_ink = np.median(border) >= 128
+        if dark_ink:
             binary = cv.bitwise_not(binary)  # force ink to white on black
         ink = cv.findNonZero(binary)
         if ink is None:
@@ -419,4 +444,8 @@ class StickerMatcher:
         ink_fraction = cv.countNonZero(tight) / tight.size
         if not MIN_INK_FRACTION <= ink_fraction <= MAX_INK_FRACTION:
             return None
-        return tight
+        if not dark_ink:
+            crop = cv.bitwise_not(crop)
+        # Match the white line padding without binarizing the letters.
+        background = np.concatenate((crop[0, :], crop[-1, :], crop[:, 0], crop[:, -1]))
+        return cv.add(crop[y:y + h, x:x + w], 255 - int(np.median(background)))

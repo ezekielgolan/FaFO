@@ -5,9 +5,9 @@ confidence and ability to read a font say nothing about which font was used.
 This module makes the typeface decision on its own, from a rectified text
 region, without comparing photographs of stickers:
 
-1. The rectified line is reduced to a polarity-corrected ink mask.
-2. The mask is split into individual glyph slots (never whole-word pixel
-   comparison against another photograph).
+1. Apple Vision must read exactly "Anna Angelis" on the rectified line itself.
+2. The line is reduced to a polarity-corrected ink mask, then split into
+   individual glyph slots (never whole-word pixel comparison against a photo).
 3. Each glyph is normalized to a fixed canvas with its aspect ratio kept, and
    scored against glyph prototypes rendered from fonts at a consistent scale.
 4. The target font wins only with a good absolute score and a clear margin over
@@ -31,6 +31,7 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 
 EXPECTED_TEXT = 'Anna Angelis'
 MODEL_ENV = 'OFFICE_ART_FONT_MODEL'
@@ -267,6 +268,18 @@ class FontModel:
         height, width = region.shape
         if not 8 <= height <= MAX_REGION_SIDE or not 8 <= width <= MAX_REGION_SIDE:
             raise ValueError(f'The text region must be between 8 and {MAX_REGION_SIDE} pixels per side.')
+        # Use the complete Vision line, not localized words that could omit
+        # punctuation, extra text, or a different spelling in the scored crop.
+        from office_art_sticker import MIN_WORD_CONFIDENCE, vision_lines
+
+        try:
+            lines = vision_lines(region)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, cv2.error):
+            return self._unknown('Exact lettering could not be checked by local Apple Vision OCR.')
+        if len(lines) != 1 or lines[0][0] != EXPECTED_TEXT or not (
+                MIN_WORD_CONFIDENCE / 100 <= lines[0][1] <= 1.0):
+            return self._unknown('Local Apple Vision did not confidently read exactly "Anna Angelis".')
+
         mask = _ink_mask(region, cv2, np)
         if mask is None:
             return self._unknown(AMBIGUOUS_REASON)

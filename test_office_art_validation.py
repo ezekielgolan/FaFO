@@ -105,8 +105,8 @@ class IntegrationTests(unittest.TestCase):
                     photo[220:340, 400:700] = placed
                 cases[key] = base / (key + '.png')
                 cv2.imwrite(str(cases[key]), photo)
-            # Only the native OCR boundary is stubbed: the positive case's word
-            # geometry; the controls have no OCR words at any orientation.
+            # Stub the native OCR results for localization and for the exact
+            # rectified line. The controls return no OCR words at any rotation.
             def quad_words(offset):
                 words = sticker_words(offset)
                 for word in words:
@@ -115,9 +115,14 @@ class IntegrationTests(unittest.TestCase):
                 return words
             geom = iter([quad_words((400, 220))])
             with patch.dict(os.environ, {'OFFICE_ART_FONT_MODEL': str(model_dir)}), \
-                    patch('office_art_sticker.vision_words', side_effect=lambda img: next(geom, [])):
+                    patch('office_art_sticker.vision_words', side_effect=lambda img: next(geom, [])), \
+                    patch('office_art_sticker.vision_lines', return_value=[('Anna Angelis', 0.97)]) as reread:
                 report = validate_offline(catalog, cases, signature_crops={'positive': base / 'sig.png'},
                                           inspect_dir=base / 'inspection')
+            reread.assert_called_once()
+            rectified = reread.call_args.args[0]
+            self.assertLess(rectified.shape[0], 120)
+            self.assertLess(rectified.shape[1], 300)
             self.assertTrue(report['passed'], json.dumps(report))
             row = report['cases']['positive']
             self.assertEqual(row['stages'], dict(ocr='passed', lettering='passed',
@@ -125,6 +130,18 @@ class IntegrationTests(unittest.TestCase):
                 stroke_match='passed', region_separation='passed'))
             self.assertTrue(row['supplied_crop_only']['diagnostic_only'])
             self.assertEqual(report['cases']['negative']['stages']['stroke_match'], 'not_checked')
+
+            # A correct reading on the large image never stands in for a
+            # wrong spelling read from the actual crop the model would score.
+            geom = iter([quad_words((400, 220))])
+            with patch.dict(os.environ, {'OFFICE_ART_FONT_MODEL': str(model_dir)}), \
+                    patch('office_art_sticker.vision_words', side_effect=lambda img: next(geom, [])), \
+                    patch('office_art_sticker.vision_lines', return_value=[('Anna Angelus', 0.97)]):
+                rejected = validate_offline(catalog, cases)
+            self.assertFalse(rejected['passed'])
+            self.assertEqual(rejected['cases']['positive']['stages']['ocr'], 'passed')
+            self.assertEqual(rejected['cases']['positive']['stages']['font'], 'unknown')
+            self.assertEqual(rejected['cases']['positive']['stages']['stroke_match'], 'passed')
 
             # Without a validated local model the same positive fails closed.
             geom = iter([quad_words((400, 220))])

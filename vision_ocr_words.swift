@@ -5,7 +5,8 @@
 //   stdout: one JSON object:
 //             {"width": W, "height": H, "words": [
 //               {"text": "Anna", "left": 0.1, "top": 0.6, "width": 0.3,
-//                "height": 0.1, "conf": 0.97, "line": 0, "word": 0}, ...]}
+//                "height": 0.1, "conf": 0.97, "line": 0, "word": 0}, ...],
+//              "lines": [{"text": "Anna Angelis", "conf": 0.97}, ...]}
 //
 // "left"/"top"/"width"/"height" are normalized Vision coordinates with the
 // origin at the BOTTOM-left and y growing upwards; "conf" is 0..1.  The Python
@@ -40,10 +41,18 @@ struct WordRecord: Encodable {
     let word: Int
 }
 
+struct LineRecord: Encodable {
+    let text: String
+    let conf: Double
+}
+
 struct Payload: Encodable {
     let width: Int
     let height: Int
     let words: [WordRecord]
+    // Keep the complete recognition result, including punctuation. Word boxes
+    // alone can omit characters or words that have no valid bounding box.
+    let lines: [LineRecord]
 }
 
 func fail(_ message: String) -> Never {
@@ -75,9 +84,14 @@ do {
 }
 
 var words: [WordRecord] = []
+var lines: [LineRecord] = []
 for (lineIndex, observation) in (request.results ?? []).enumerated() {
-    guard let candidate = observation.topCandidates(1).first else { continue }
+    guard let candidate = observation.topCandidates(1).first else {
+        lines.append(LineRecord(text: "", conf: 0))
+        continue
+    }
     let text = candidate.string
+    lines.append(LineRecord(text: text, conf: Double(candidate.confidence)))
     var wordIndex = 0
     text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: [.byWords]) {
         substring, range, _, _ in
@@ -100,7 +114,8 @@ for (lineIndex, observation) in (request.results ?? []).enumerated() {
 
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.sortedKeys]
-if let data = try? encoder.encode(Payload(width: image.width, height: image.height, words: words)) {
+if let data = try? encoder.encode(Payload(width: image.width, height: image.height,
+                                         words: words, lines: lines)) {
     FileHandle.standardOutput.write(data)
 } else {
     fail("cannot encode the OCR word boxes.")

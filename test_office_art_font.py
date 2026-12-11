@@ -9,6 +9,8 @@ glyph assets and the held-out blind test described in README.md.
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -152,33 +154,69 @@ class FontVerdictTests(unittest.TestCase):
         return load_model(write_model(self._temporary.name, target_font,
                                       list(competitor_fonts), **options))
 
-    def test_the_same_text_in_the_target_font_is_identified(self):
-        verdict = self.model().classify(line_render('Anna Angelis', TARGET))
-        self.assertEqual(verdict['verdict'], 'brother_sofia')
-        self.assertGreaterEqual(verdict['target_score'], 0.60)
-        self.assertGreaterEqual(verdict['margin'], 0.06)
+    def classify_with_vision(self, model, region, payload):
+        # Stub only the native process in Linux; assert that it received the
+        # exact crop pixels, with no larger source image or upstream OCR.
+        response = subprocess.CompletedProcess([], 0, stdout=json.dumps(payload).encode())
+        with patch.dict(os.environ, {'OFFICE_ART_VISION_OCR': '/test/vision_ocr_words'}), \
+                patch('office_art_sticker.subprocess.run', return_value=response) as run:
+            result = model.classify(region)
+        run.assert_called_once()
+        png = np.frombuffer(run.call_args.kwargs['input'], dtype=np.uint8)
+        np.testing.assert_array_equal(cv2.imdecode(png, cv2.IMREAD_GRAYSCALE), region)
+        return result
 
-    def test_the_same_text_in_a_competing_font_is_not_brother_sofia(self):
-        verdict = self.model().classify(line_render('Anna Angelis', COMPETING))
-        self.assertEqual(verdict['verdict'], 'other_font')
-        self.assertIn('Competing 1', verdict['reason'])
+    def test_direct_check_requires_both_exact_spelling_and_the_target_font(self):
+        model = self.model()
+        for text, font, expected in (('Anna Angelis', TARGET, 'brother_sofia'),
+                                     ('Anna Angelus', TARGET, 'unknown'),
+                                     ('Anna Angelis', COMPETING, 'other_font')):
+            with self.subTest(text=text, font=font):
+                verdict = self.classify_with_vision(model, line_render(text, font),
+                                                    {'lines': [{'text': text, 'conf': 0.97}]})
+                self.assertEqual(verdict['verdict'], expected)
+                if expected == 'brother_sofia':
+                    self.assertGreaterEqual(verdict['target_score'], 0.60)
+                    self.assertGreaterEqual(verdict['margin'], 0.06)
+                elif expected == 'unknown':
+                    self.assertIn('exactly', verdict['reason'])
+                    self.assertNotIn('target_score', verdict)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'requires macOS Apple Vision')
+    def test_native_vision_rejects_the_misspelling_in_the_same_synthetic_font(self):
+        model = self.model()
+        for text, expected in (('Anna Angelis', 'brother_sofia'), ('Anna Angelus', 'unknown')):
+            with self.subTest(text=text):
+                verdict = model.classify(cv2.bitwise_not(line_render(text, TARGET)))
+                self.assertEqual(verdict['verdict'], expected, verdict['reason'])
+                if expected == 'unknown':
+                    self.assertNotIn('target_score', verdict)
 
     def test_a_visually_similar_competitor_makes_the_verdict_unknown(self):
-        verdict = self.model(competitor_fonts=(TARGET,)).classify(line_render('Anna Angelis', TARGET))
+        model = self.model(competitor_fonts=(TARGET,))
+        verdict = self.classify_with_vision(model, line_render('Anna Angelis', TARGET),
+                                            {'lines': [{'text': 'Anna Angelis', 'conf': 0.97}]})
         self.assertEqual(verdict['verdict'], 'unknown')
         self.assertIn('not clear enough', verdict['reason'])
 
-    def test_an_unreadable_crop_is_unknown(self):
+    def test_missing_or_ambiguous_vision_readings_fail_closed(self):
         model = self.model()
-        blank = np.full((60, 400), 128, np.uint8)
-        self.assertEqual(model.classify(blank)['verdict'], 'unknown')
-        noise = np.random.default_rng(4).integers(0, 256, (60, 400), dtype=np.uint8)
-        self.assertEqual(model.classify(noise)['verdict'], 'unknown')
+        region = line_render('Anna Angelis', TARGET)
+        exact = {'text': 'Anna Angelis', 'conf': 0.97}
+        for payload in ({'words': []}, {'lines': []}, {'lines': [exact, exact]},
+                        {'lines': [exact, None]}, {'lines': [dict(exact, conf=0.2)]},
+                        {'lines': [dict(exact, text='Anna Angelis!')]},
+                        {'lines': [dict(exact, text='Angelis Anna')]}):
+            with self.subTest(payload=payload):
+                verdict = self.classify_with_vision(model, region, payload)
+                self.assertEqual(verdict['verdict'], 'unknown')
+                self.assertNotIn('target_score', verdict)
 
-    def test_different_text_does_not_get_the_target_verdict(self):
-        verdict = self.model().classify(line_render('Anna Smith', TARGET))
+    def test_unavailable_vision_fails_closed(self):
+        with patch('office_art_sticker.vision_command', side_effect=OSError):
+            verdict = self.model().classify(line_render('Anna Angelis', TARGET))
         self.assertEqual(verdict['verdict'], 'unknown')
-        self.assertIn('could not be split', verdict['reason'])
+        self.assertIn('could not be checked', verdict['reason'])
 
     def test_invalid_regions_are_rejected(self):
         model = self.model()

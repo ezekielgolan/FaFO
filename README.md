@@ -99,6 +99,8 @@ swift --version
 python3 -m pip install opencv-python-headless Pillow
 ```
 
+The direct font check runs Apple Vision again on the same rectified line it will score, and rejects anything other than a confident, exact `Anna Angelis` reading. If you use a prebuilt `OFFICE_ART_VISION_OCR` helper, rebuild it from the updated `vision_ocr_words.swift`; older binaries do not report full lines and fail closed.
+
 **Set up the Brother Sofia glyph model (local only).** The typeface check reads a model directory named by `OFFICE_ART_FONT_MODEL`. Keep it outside the repository and outside any synced folder. It contains `model.json` plus one clear ink-on-background PNG per required glyph, for example:
 
 ```
