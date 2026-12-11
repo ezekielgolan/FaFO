@@ -1017,7 +1017,10 @@ def main():
 
     parser.add_argument('--root', type=Path, default=Path.cwd(), help='Folder to scan (default: current directory)')
     parser.add_argument('--projects', action='store_true', help='Plan project-first filing; confirm before applying')
+    parser.add_argument('--descriptions', type=Path, help='Project catalog JSON for --projects (same for dry and live runs)')
     args = parser.parse_args()
+    if args.descriptions is not None and not args.projects:
+        parser.error('--descriptions requires --projects')
     if args.dedupe_apply:
         args.dedupe = True
         args.dedupe_apply = not args.dry_run
@@ -1032,14 +1035,27 @@ def main():
         parser.error('--root must name an existing directory')
     if args.projects:
         from project_sort import apply_review, plan
-        review = plan(root, model=args.model)
+        descriptions = args.descriptions.expanduser() if args.descriptions is not None else None
+        try:
+            review = plan(root, model=args.model, description_file=descriptions)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
         if review['notice']:
             print(review['notice'])
         for row in review['rows']:
             destination = Path(row['project']) / row['folder'] / row['file'] if row['project'] else 'leave in place'
+            if row.get('suggestion_only'):
+                destination = f"{destination} (suggestion only: {row['reason']})"
             print(f"{row['file']} -> {destination}")
+        review['rows'] = [row for row in review['rows'] if not row.get('suggestion_only')]
         if not args.dry_run and any(r['project'] for r in review['rows']) and input('Apply these moves? [y/N] ').lower() == 'y':
-            print(f"Moved {apply_review(root, review['rows'])} files.")
+            # AI explanations are not user corrections and must not become lessons.
+            rows = [{k: v for k, v in row.items() if k != 'reason'} for row in review['rows']]
+            try:
+                moved = apply_review(root, rows)
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
+            print(f"Moved {moved} files.")
         return
     script_dir = Path(__file__).resolve().parent
     run_started = time.time()
