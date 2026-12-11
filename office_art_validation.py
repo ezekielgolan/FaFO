@@ -1,0 +1,54 @@
+"""Independent, read-only local validation. No queue, API client or filing actions."""
+from office_art_references import MARKS, ReferenceMatcher, read_gray
+
+
+def contains_exact_crop(photo, crop):
+    """Reject a lossless reference copied from a held-out photo (not a provenance proof)."""
+    import numpy as np
+
+    h, w = crop.shape
+    height, width = photo.shape
+    if h > height or w > width:
+        return False
+    # An entire distinctive scanline is cheap to locate before comparing the rectangle.
+    line = int(np.argmax(np.ptp(crop, axis=1)))
+    haystack, needle = photo.tobytes(), crop[line].tobytes()
+    offset = line * width
+    for _ in range(4096):
+        offset = haystack.find(needle, offset)
+        if offset < 0:
+            return False
+        y, x = divmod(offset, width)
+        y -= line
+        if x + w <= width and y + h <= height and np.array_equal(photo[y:y+h, x:x+w], crop):
+            return True
+        offset += 1
+    raise ValueError('Cannot establish independence for this repetitive crop; use a distinct reference.')
+
+
+def validate_offline(catalog, cases):
+    from project_sort import load_descriptions
+
+    projects = load_descriptions(catalog)
+    sources = [(name, spec['office_art_references']) for name, spec in projects.items() if 'office_art_references' in spec]
+    if len(sources) != 1:
+        raise ValueError('Configure one Office Art reference set in the local catalog first.')
+    name, paths = sources[0]
+    # Do not derive templates from test images. Detect exact reuse even when the
+    # reference is a separately saved lossless crop. Edited crops require provenance.
+    for mark in MARKS:
+        for path in paths[mark]:
+            ref = read_gray(path, sampling=False)
+            for photo in cases.values():
+                if contains_exact_crop(read_gray(photo, sampling=False), ref):
+                    raise ValueError('A reference duplicates content from a held-out photo. Use independent accepted pieces.')
+    matcher = ReferenceMatcher(paths)
+    expectations = {'positive': (True, True, True), 'signature_only': (True, False, False),
+                    'negative': (False, False, False)}
+    results = {}
+    for label, photo in cases.items():
+        assigned, checks, status = matcher.compare(photo)
+        outcome = tuple(checks[mark]['status'] == 'passed' for mark in MARKS) + (assigned,)
+        results[label] = {'passed': status == 'sampled' and outcome == expectations[label],
+                          'suggested_project': name if assigned else None, 'checks': checks}
+    return {'passed': all(row['passed'] for row in results.values()), 'cases': results}

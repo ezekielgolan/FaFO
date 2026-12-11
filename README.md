@@ -77,7 +77,7 @@ Results suggest projects only, not subfolders. `--progress` prints live status i
 
 ### Compare accepted Office Art references on your Mac
 
-Use clear PNG or JPEG crops from known EGIPH-accepted pieces. Crop just Anna Angelis’s **signature** in one image and just the **“Anna Angelis” Sophia-font sticker** in a separate image; avoid borders and unrelated artwork. Include a few clear examples of genuine variations if available. Put the crops next to `projects.json` in a subfolder such as `office-art-references/`, **outside** the folder being assessed.
+Use clear PNG or JPEG crops from **other**, independently verified EGIPH-accepted pieces. Crop Anna Angelis’s **handwritten signature** in one image and a known **Brother P-touch Sofia 22.5** label reading **“Anna Angelis”** in a separate image; avoid borders and unrelated artwork. Do not substitute Google Sofia or a generated font sample. Include a few clear examples of genuine variations if available. Put the crops next to `projects.json` in a subfolder such as `office-art-references/`, **outside** the folder being assessed.
 
 In the existing **Anna Angelis - Office Art** entry, keep the `name` and `note` and add this field (use your actual filenames; each list takes one to five crops):
 
@@ -91,10 +91,26 @@ In the existing **Anna Angelis - Office Art** entry, keep the `name` and `note` 
 Install the optional local readers in the same Python environment used to launch the Mac worker:
 
 ```bash
+brew install tesseract
 python3 -m pip install opencv-python-headless Pillow
 ```
 
-Restart the updated worker with its existing `--catalog` option, or run the read-only `project_sort.py` command above. When this field is present (on one project only), standalone images are checked locally for that project only, and neither reference images, reference paths nor standalone image samples are sent to OpenAI. Other file types continue through the normal AI flow for other projects. A raster image is suggested for Office Art only if both marks match in separate regions of that image; unsupported formats or missing, unclear, or nonmatching marks leave it unassigned. This compares visual patterns against the crops you provide; it does not independently identify a font, authenticate a signature, or establish provenance. Review the suggestions before moving anything.
+**Independent offline check.** After installing the tools, disconnect from the network if desired. From the updated worker checkout run (replace the example photo paths):
+
+```bash
+python3 fafo_local_worker.py test-office-art \
+  --catalog "$HOME/Downloads/projects.json" \
+  --positive "$HOME/Pictures/held-out/two-marks.jpg" \
+  --signature-only "$HOME/Pictures/held-out/signature-only.jpg" \
+  --negative "$HOME/Pictures/held-out/unrelated.jpg" \
+  --independent-references
+```
+
+Use different accepted pieces for references. Do not use the test photos, crops of them (including rotated, resized or recompressed copies), or tune the acceptance thresholds on these cases. The flag attests to that provenance: the command rejects duplicate case files and exact pixel crops, but cannot establish provenance from pixels. It reads the photos and prints local JSON; it does not start polling, upload a report, change the catalog, or move files. Exit **0** requires both marks in separate regions on the positive, a passing handwriting check but no passing sticker on the signature-only photo, and neither mark passing on the negative. Exit **1** means an expectation was missed; **2** means invalid inputs or setup. A failed positive is useful diagnostic evidence, not grounds to loosen a threshold.
+
+**Reading the results.** Look for sticker OCR, sticker lettering, signature strokes and separation in the local diagnostics. OCR must find the exact name, then the foreground lettering must resemble the physical reference label. The separate handwriting check compares normalized ink masks rather than the surrounding artwork. The local PNG/JPEG crops are the source of truth for the printed lettering, not a downloaded font. Scores are visual similarities, not probabilities or authentication. Strong perspective, tiny marks, crowded backgrounds, or unfamiliar handwriting can produce an abstention. The bounding regions are in the orientation-corrected, reduced image, not original-camera coordinates.
+
+Restart the updated worker with its existing `--catalog` option, or run the read-only `project_sort.py` command above. In Office Art mode standalone photos are checked only on the Mac, not submitted to the workspace or OpenAI. Use the worker directly, not the web upload control. Without reference crops the planner leaves photos unassigned rather than trying a cloud fallback. Other projects can still use their usual non-artwork samples; image-only PDF pages and video frame samples are withheld in Office Art mode. A raster image is suggested for Office Art only if both marks match in separate regions of that image; unsupported formats or missing, unclear, or nonmatching marks leave it unassigned. This compares visual patterns against the crops you provide; it does not independently identify a font, authenticate a signature, or establish provenance. Review the suggestions before moving anything.
 
 ## Run approved assessments on your Mac from the workspace
 

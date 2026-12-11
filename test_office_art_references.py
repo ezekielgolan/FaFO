@@ -24,6 +24,19 @@ class ReferenceTests(unittest.TestCase):
                 with self.subTest(value=value), self.assertRaises(ValueError):
                     reference_paths({'signature': [value], 'sticker': ['sticker.png']}, root)
 
+    def test_office_art_with_no_references_never_falls_back_to_remote_image_matching(self):
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            catalog = base / 'projects.json'
+            catalog.write_text(json.dumps([dict(name='Anna Angelis - Office Art', note='Both marks required.'),
+                                           dict(name='Other', note='Other work.')]))
+            (base / 'image.jpg').touch()
+            with patch('project_sort.OpenAI') as remote:
+                row, = plan(base, description_file=catalog)['rows']
+            remote.assert_not_called()
+            self.assertEqual(row['project'], '')
+            self.assertIn('No verified reference', row['office_art_checks']['signature']['reason'])
+
     @unittest.skipIf(cv2 is None, 'Requires optional OpenCV and Pillow')
     def test_local_assessment_requires_two_separate_regions_and_never_calls_openai(self):
         def crop(seed):
@@ -67,9 +80,10 @@ class ReferenceTests(unittest.TestCase):
                 result = plan(root, description_file=catalog)
                 client.assert_not_called()
             self.assertEqual(result['notice'], '')
-            self.assertEqual({r['file']: r['project'] for r in result['rows']}, {
-                'both.jpg': name, 'signature.png': '', 'sticker.png': '', 'neither.png': '', 'broken.png': '',
-            })
+            # Even two exact visual crops cannot pass as a sticker without the name.
+            self.assertTrue(all(not row['project'] for row in result['rows']))
+            self.assertTrue(all(row['office_art_checks']['sticker']['status'] == 'uncertain'
+                                for row in result['rows']))
 
             # The same visual region cannot meet both requirements, even if two
             # different reference filenames contain the exact same crop.

@@ -2,6 +2,7 @@
 
 import argparse
 from getpass import getpass
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,102 @@ from assessment_summary import encode_summary, summarize
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+OFFLINE_CASES = ('positive', 'signature_only', 'negative')
+MAX_OFFLINE_CASE_BYTES = 32 * 1024 * 1024
+
+
+def offline_flag(name):
+    return '--' + name.replace('_', '-')
+
+
+def case_digest(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.digest()
+
+
+def offline_case_paths(values, formats):
+    """Resolve the three test photos, rejecting anything unreadable or out of bounds."""
+    paths = {}
+    for name in OFFLINE_CASES:
+        flag = offline_flag(name)
+        try:
+            path = values[name].expanduser().resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise ValueError(f'{flag} must name an existing test photo.') from None
+        if not path.is_file():
+            raise ValueError(f'{flag} must name a test photo file, not a folder.')
+        if path.suffix.lower() not in formats:
+            raise ValueError(f'{flag} must be a supported image file, not {path.suffix or "an extensionless file"}.')
+        try:
+            size = path.stat().st_size
+        except OSError:
+            raise ValueError(f'{flag} could not be read.') from None
+        if not 0 < size <= MAX_OFFLINE_CASE_BYTES:
+            raise ValueError(f'{flag} must be a nonempty file no larger than 32 MB.')
+        paths[name] = path
+    return paths
+
+
+def reject_duplicate_cases(paths):
+    """Refuse repeated test photos; content can be compared, provenance cannot."""
+    seen = {}
+    for name in OFFLINE_CASES:
+        path = paths[name]
+        try:
+            digest = case_digest(path)
+        except OSError:
+            raise ValueError(f'{offline_flag(name)} could not be read.') from None
+        if digest in seen:
+            raise ValueError(f'{offline_flag(seen[digest])} and {offline_flag(name)} are the same image; '
+                             'each case needs its own test photo.')
+        seen[digest] = name
+
+
+def run_offline_test(argv):
+    """Run the local Office Art reference check on three photos, offline and read-only."""
+    parser = argparse.ArgumentParser(
+        prog='fafo_local_worker.py test-office-art',
+        description='Check the catalog Office Art reference crops against three local test photos. '
+                    'Nothing is queued, uploaded, or sent to OpenAI.',
+        epilog='Exit status is 0 when every case matched its expectation, 1 when the cases ran but did not pass, '
+               'and 2 when the inputs were rejected.')
+    parser.add_argument('--catalog', type=Path, required=True,
+                        help='Catalog JSON that contains the Office Art reference crops.')
+    parser.add_argument('--positive', type=Path, required=True,
+                        help='Test photo expected to match both the signature and the sticker crop.')
+    parser.add_argument('--signature-only', type=Path, required=True,
+                        help='Test photo expected to match only the signature crop.')
+    parser.add_argument('--negative', type=Path, required=True,
+                        help='Test photo expected to match neither crop.')
+    parser.add_argument('--independent-references', action='store_true', required=True,
+                        help='Required attestation that the reference crops were not taken from any of these test '
+                             'photos. This is your own statement: the check only rejects byte-identical cases and '
+                             'cannot verify where a crop came from.')
+    args = parser.parse_args(argv)
+    try:
+        from office_art_references import RASTER
+        from office_art_validation import validate_offline
+    except ImportError:
+        parser.error('This local checkout has no offline Office Art check; update it and try again.')
+    try:
+        catalog = args.catalog.expanduser().resolve(strict=True)
+        if not catalog.is_file():
+            raise ValueError('--catalog must name a catalog JSON file.')
+        cases = offline_case_paths({name: getattr(args, name) for name in OFFLINE_CASES}, RASTER)
+        reject_duplicate_cases(cases)
+        result = validate_offline(catalog, cases)
+        if (not isinstance(result, dict) or set(result) != {'cases', 'passed'}
+                or not isinstance(result['cases'], dict) or not isinstance(result['passed'], bool)):
+            raise ValueError('The offline Office Art check returned an unexpected result.')
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        parser.error(str(error))
+    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True), flush=True)
+    return 0 if result['passed'] else 1
 
 
 def workspace_origin(value):
@@ -131,6 +228,10 @@ def render_pdf(reports, assessment_id):
 
 
 def main():
+    # Local-only check: dispatched before the worker parser, so no token prompt,
+    # queue request, network call, or report upload can happen.
+    if sys.argv[1:2] == ['test-office-art']:
+        raise SystemExit(run_offline_test(sys.argv[2:]))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', required=True)
     parser.add_argument('--approve', action='append', required=True, choices=['assessment', 'assessment-pdf'],

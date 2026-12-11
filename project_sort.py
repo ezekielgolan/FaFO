@@ -66,6 +66,10 @@ def lessons(root):
     return json.loads(path.read_text()) if path.exists() else []
 
 
+def is_office_art(name):
+    return bool(re.fullmatch(r'anna angelis\s*[-–—]?\s*office art', name, re.I))
+
+
 def load_descriptions(path):
     records = json.loads(path.read_text(encoding='utf-8-sig'))
     if not isinstance(records, list) or not records:
@@ -86,6 +90,8 @@ def load_descriptions(path):
         if people:
             project['key_people'] = [load_key_person(name, person) for person in people]
         if 'office_art_references' in record:
+            if not is_office_art(name):
+                raise ValueError('Office Art references belong on the Anna Angelis - Office Art catalog entry.')
             if any('office_art_references' in other for other in projects.values()):
                 raise ValueError('Only one project can have Office Art references.')
             project['office_art_references'] = reference_paths(record['office_art_references'], path.resolve().parent)
@@ -221,13 +227,16 @@ def catalog_choices(choices, candidates):
     return by_id
 
 
-def dry_run_batch(root, batch, context, client, offset):
+def dry_run_batch(root, batch, context, client, offset, *, protect_artwork=False):
     from dry_run_content import image_part, sample_content
 
     candidates, text_excerpts, content = {}, {}, []
     for index, row in enumerate(batch, offset + 1):
         sample = sample_content(root / row['file'], client)
         row.update(content_source=sample.source, content_status=sample.status)
+        if protect_artwork and sample.images and sample.source in {'pdf_pages', 'video_frames', 'image', 'gif', 'svg'}:
+            row.update(content_status='not_checked', reason='Image samples are not uploaded in Office Art mode.')
+            continue
         if sample.status != 'sampled':
             row['reason'] = {
                 'unsupported': 'This file type is not supported for content sampling.',
@@ -285,9 +294,12 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
     if not use_ai or not rows or not projects:
         return result
     ai_rows = rows
-    local_project = next((name for name, project in projects.items() if 'office_art_references' in project), None)
+    local_projects = [name for name in projects if is_office_art(name)]
+    if len(local_projects) > 1:
+        raise ValueError('Use one unambiguous Anna Angelis - Office Art project.')
+    local_project = next(iter(local_projects), None)
     if local_project is not None:
-        paths = projects.pop(local_project)['office_art_references']
+        paths = projects.pop(local_project).get('office_art_references')
         local_rows, ai_rows = [], []
         for row in rows:
             target = local_rows if Path(row['file']).suffix.lower() in IMAGE_FORMATS else ai_rows
@@ -338,14 +350,19 @@ def plan(root, use_ai=True, model='gpt-4.1-mini', *, description_file=None, prog
     else:
         instructions = ('Choose the best project first, then one of its exact relative folders. Use existing filed examples and recent user corrections. '
                         'Reasons in corrections explain past decisions: use them as examples, not as hard rules. ')
-        context = {'projects': projects, 'corrections': lessons(root)[-60:]}
+        corrections = lessons(root)[-60:]
+        if local_project is not None:
+            corrections = [item for item in corrections if item.get('project') != local_project and
+                           Path(item.get('file', '')).suffix.lower() not in IMAGE_FORMATS]
+        context = {'projects': projects, 'corrections': corrections}
     client = OpenAI(timeout=45, max_retries=0)
     failed_batches = []
     for i, batch in file_batches(ai_rows, isolate_images=description_only):
         if description_only:
             if progress:
                 progress(f'Checking files {i + 1}–{i + len(batch)} of {len(ai_rows)}: sampling contents.')
-            candidates, text_excerpts, payload = dry_run_batch(root, batch, context, client, i)
+            candidates, text_excerpts, payload = dry_run_batch(root, batch, context, client, i,
+                                                              protect_artwork=local_project is not None)
             if progress:
                 progress(f'{len(candidates)} with readable content, {len(batch) - len(candidates)} skipped.')
         else:
@@ -453,7 +470,8 @@ def main():
         report(result['notice'])
     suggestions = [dict(file=row['file'], project=row['project'] or None,
                         content_source=row.get('content_source'), content_status=row.get('content_status', 'not_checked'),
-                        reason=row.get('reason'))
+                        reason=row.get('reason'),
+                        **({'office_art_checks': row['office_art_checks']} if 'office_art_checks' in row else {}))
                    for row in result['rows']]
     assessment = dict(suggestions=suggestions, notice=result['notice'])
     print(json.dumps(assessment, ensure_ascii=False, indent=2))
